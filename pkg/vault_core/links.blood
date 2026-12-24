@@ -257,6 +257,44 @@ priv fn sort_unique_strs(items: Vec<str>) -> Vec<str> {
     out
 }
 
+/// Compact wikilink record kept only for one load. Bodies are not stored here.
+priv struct ParsedLink {
+    start: u64
+    end: u64
+    target: str
+    heading: Option<str>
+    alias: Option<str>
+}
+
+priv fn compact_links(source: str) -> Vec<ParsedLink> {
+    let out: Vec<ParsedLink> = []
+    for link in wikilink.parse_links(source) {
+        out.push(ParsedLink {
+            start: link.start,
+            end: link.end,
+            target: link.target.clone(),
+            heading: link.heading.clone(),
+            alias: link.alias.clone(),
+        })
+    }
+    out
+}
+
+/// Parse each note once. Locked notes use the retained envelope so lint can see those links.
+priv fn parse_scan_links(scan: Scan, locked_raw: Map<str, str>) -> Vec<Vec<ParsedLink>> {
+    let parsed: Vec<Vec<ParsedLink>> = []
+    let i: u64 = 0
+    while i < scan.notes.len() {
+        if scan.notes[i].locked && locked_raw.lookup_str(scan.notes[i].rel) is .Some(raw) {
+            parsed.push(compact_links(raw))
+        } else {
+            parsed.push(compact_links(scan.notes[i].source))
+        }
+        i += 1
+    }
+    parsed
+}
+
 /// Build the vault index: scan, parse unlocked bodies, resolve links.
 pub fn open_index(root: str) -> VaultIndex needs { std.sys.Fs } fails { std.sys.IoError } {
     let scan = scan_vault(root)?
@@ -265,14 +303,19 @@ pub fn open_index(root: str) -> VaultIndex needs { std.sys.Fs } fails { std.sys.
 
 /// Build the vault index from a scan that already read every note.
 pub fn index_from_scan(move scan: Scan) -> VaultIndex needs { std.sys.Fs } {
-    index_from_parsed(move scan)
+    let parsed = parse_scan_links(scan, Map.new<str, str>())
+    index_from_parsed(move scan, parsed)
 }
 
-/// Build the vault index from a scan and links parsed once.
-pub fn index_from_parsed(move scan: Scan) -> VaultIndex needs { std.sys.Fs } {
-    let root = scan.root.clone()
-    let notes = scan.notes
-    let index = build_index(notes)
+priv struct IndexBuild {
+    outs: Vec<Vec<LinkRec>>
+    links: Vec<Vec<str>>
+    backlinks: Vec<Vec<str>>
+    backlink_recs: Vec<Vec<BacklinkRec>>
+    broken: Vec<str>
+}
+
+priv fn start_index_build(notes: Vec<NoteRec>) -> IndexBuild {
     let outs: Vec<Vec<LinkRec>> = []
     let links: Vec<Vec<str>> = []
     let backlinks: Vec<Vec<str>> = []
@@ -285,84 +328,83 @@ pub fn index_from_parsed(move scan: Scan) -> VaultIndex needs { std.sys.Fs } {
         backlink_recs.push([])
         i += 1
     }
-    let broken: Vec<str> = []
-    i = 0
-    while i < notes.len() {
-        if notes[i].locked {
-            i += 1
-            continue
+    IndexBuild { outs, links, backlinks, backlink_recs, broken: [] }
+}
+
+priv fn apply_index_links(root: str, notes: Vec<NoteRec>, dirs: Vec<str>, index: Indexed, i: u64, source: str, parsed: Vec<ParsedLink>, move build: IndexBuild) -> IndexBuild needs { std.sys.Fs } {
+    if notes[i].locked { return build }
+    for link in parsed {
+        let embed = is_embed(source, link.start)
+        let line = line_of(source, link.start)
+        let resolved_id: Option<u64> = if link.target.len() == 0 {
+            .Some(i)
+        } else {
+            resolve_with_index(notes, index, link.target)
         }
-        let source = notes[i].source
-        let parsed = wikilink.parse_links(source)
-        for link in parsed {
-            let embed = is_embed(source, link.start)
-            let line = line_of(source, link.start)
-            let resolved_id: Option<u64> = if link.target.len() == 0 {
-                .Some(i)
+        let rec_status: LinkStatus = .Missing
+        let rec_resolved: Option<str> = .None
+        if resolved_id is .Some(id) {
+            rec_resolved = .Some(notes[id].rel.clone())
+            if id == i {
+                rec_status = .SelfLink
             } else {
-                resolve_with_index(notes, index, link.target)
+                rec_status = .Resolved
+                if !build.links[i].contains(notes[id].rel) {
+                    build.links[i].push(notes[id].rel.clone())
+                }
+                if !build.backlinks[id].contains(notes[i].rel) {
+                    build.backlinks[id].push(notes[i].rel.clone())
+                }
+                build.backlink_recs[id].push(BacklinkRec {
+                    from_rel: notes[i].rel.clone(),
+                    line,
+                    raw: link.target.clone(),
+                    embed,
+                })
             }
-            let rec_status: LinkStatus = .Missing
-            let rec_resolved: Option<str> = .None
-            if resolved_id is .Some(id) {
-                rec_resolved = .Some(notes[id].rel.clone())
-                if id == i {
-                    rec_status = .SelfLink
-                } else {
-                    rec_status = .Resolved
-                    if !links[i].contains(notes[id].rel) {
-                        links[i].push(notes[id].rel.clone())
-                    }
-                    if !backlinks[id].contains(notes[i].rel) {
-                        backlinks[id].push(notes[i].rel.clone())
-                    }
-                    backlink_recs[id].push(BacklinkRec {
-                        from_rel: notes[i].rel.clone(),
-                        line,
-                        raw: link.target.clone(),
-                        embed,
-                    })
-                }
-            } else if is_attachment_target(link.target) {
-                if attachment_rel(root, folder_of(notes[i].rel), link.target, scan.dirs) is .Some(att) {
-                    rec_status = .Attachment
-                    rec_resolved = .Some(att)
-                } else {
-                    rec_status = .Missing
-                    broken.push(link.target.clone())
-                }
+        } else if is_attachment_target(link.target) {
+            if attachment_rel(root, folder_of(notes[i].rel), link.target, dirs) is .Some(att) {
+                rec_status = .Attachment
+                rec_resolved = .Some(att)
             } else {
                 rec_status = .Missing
-                broken.push(link.target.clone())
+                build.broken.push(link.target.clone())
             }
-            outs[i].push(LinkRec {
-                start: link.start,
-                end: link.end,
-                line,
-                raw_target: link.target.clone(),
-                heading: link.heading.clone(),
-                alias: link.alias.clone(),
-                embed,
-                resolved: rec_resolved,
-                status: rec_status,
-            })
+        } else {
+            rec_status = .Missing
+            build.broken.push(link.target.clone())
         }
-        links[i] = sort_unique_strs(links[i])
-        i += 1
+        build.outs[i].push(LinkRec {
+            start: link.start,
+            end: link.end,
+            line,
+            raw_target: link.target.clone(),
+            heading: link.heading.clone(),
+            alias: link.alias.clone(),
+            embed,
+            resolved: rec_resolved,
+            status: rec_status,
+        })
     }
-    i = 0
-    while i < notes.len() {
+    build.links[i] = sort_unique_strs(build.links[i])
+    build
+}
+
+priv fn finish_index(move scan: Scan, move build: IndexBuild) -> VaultIndex {
+    let backlinks = build.backlinks
+    let i: u64 = 0
+    while i < scan.notes.len() {
         backlinks[i] = sort_unique_strs(backlinks[i])
         i += 1
     }
     let built = VaultIndex {
-        root: root.clone(),
-        notes,
-        outs,
-        links,
+        root: scan.root.clone(),
+        notes: scan.notes,
+        outs: build.outs,
+        links: build.links,
         backlinks,
-        backlink_recs,
-        broken: sort_unique_strs(broken),
+        backlink_recs: build.backlink_recs,
+        broken: sort_unique_strs(build.broken),
         attachments: scan.attachments,
         dirs: scan.dirs,
         skipped: scan.skipped,
@@ -383,6 +425,21 @@ pub fn index_from_parsed(move scan: Scan) -> VaultIndex needs { std.sys.Fs } {
     }
     fill_index_cache(mut built)
     built
+}
+
+/// Build the vault index from a scan and links parsed once.
+pub fn index_from_parsed(move scan: Scan, parsed_notes: Vec<Vec<ParsedLink>>) -> VaultIndex needs { std.sys.Fs } {
+    let root = scan.root.clone()
+    let notes = scan.notes
+    let dirs = scan.dirs
+    let index = build_index(notes)
+    let build = start_index_build(notes)
+    let i: u64 = 0
+    while i < notes.len() {
+        build = apply_index_links(root, notes, dirs, index, i, notes[i].source, parsed_notes[i], move build)
+        i += 1
+    }
+    finish_index(move scan, move build)
 }
 
 priv fn fill_index_cache(mut index: VaultIndex) {
@@ -406,6 +463,11 @@ pub fn list_links(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.Io
 
 /// list-links lines from a scan that already read every note. Locked bodies stay hidden.
 pub fn list_links_from_scan(scan: Scan) -> Vec<str> {
+    list_links_from_parsed(scan, parse_scan_links(scan, Map.new<str, str>()))
+}
+
+/// list-links lines from links parsed once. Locked note bodies contribute no lines.
+pub fn list_links_from_parsed(scan: Scan, parsed_notes: Vec<Vec<ParsedLink>>) -> Vec<str> {
     let notes = scan.notes
     let index = build_index(notes)
     let lines: Vec<str> = []
@@ -415,7 +477,7 @@ pub fn list_links_from_scan(scan: Scan) -> Vec<str> {
             i += 1
             continue
         }
-        let parsed = wikilink.parse_links(notes[i].source)
+        let parsed = parsed_notes[i]
         for link in parsed {
             let target = if link.target.len() == 0 {
                 notes[i].rel.clone()
