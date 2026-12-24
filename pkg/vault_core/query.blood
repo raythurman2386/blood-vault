@@ -137,7 +137,7 @@ pub fn notes_by_tag(index: VaultIndex, tag: str, nested: bool) -> Vec<str> {
 
 /// Vault stats from the in-memory index. Uses the counts cached at load.
 pub fn vault_stats(index: VaultIndex) -> Stats {
-    if index.stats.notes == index.notes.len() && index.revision > 0 { index.stats } else { compute_vault_stats(index) }
+    if index.stats_cached { index.stats } else { compute_vault_stats(index) }
 }
 
 /// Compute vault stats from an index.

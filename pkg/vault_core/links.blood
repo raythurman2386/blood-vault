@@ -54,6 +54,7 @@ pub struct VaultIndex {
     pub revision: u64
     pub tags: Vec<Vec<str>>
     pub stats: Stats
+    pub stats_cached: bool
 }
 
 priv struct Indexed {
@@ -378,6 +379,7 @@ pub fn index_from_parsed(move scan: Scan) -> VaultIndex needs { std.sys.Fs } {
             skipped: 0,
             locked: 0,
         },
+        stats_cached: false,
     }
     fill_index_cache(mut built)
     built
@@ -392,6 +394,7 @@ priv fn fill_index_cache(mut index: VaultIndex) {
     }
     index.tags = tags
     index.stats = compute_vault_stats(index)
+    index.stats_cached = true
 }
 
 /// Sorted, deduplicated `referrer -> target` lines matching muninn-vault-lint `list_links`.
