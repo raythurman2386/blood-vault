@@ -1,0 +1,152 @@
+//! Scan rules: skip dots, symlinks and depth 13; count unreadable notes; detect locks.
+
+namespace vault_core
+
+priv fn fixture_root() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists("fixtures/edge_cases")? { "fixtures/edge_cases" }
+    else if std.sys.Fs.exists("../fixtures/edge_cases")? { "../fixtures/edge_cases" }
+    else { "../../fixtures/edge_cases" }
+}
+
+priv fn note_rels(scan: Scan) -> Vec<str> {
+    let out: Vec<str> = []
+    for note in scan.notes { out.push(note.rel.clone()) }
+    out
+}
+
+priv fn has_rel(scan: Scan, rel: str) -> bool {
+    for note in scan.notes {
+        if note.rel == rel { return true }
+    }
+    false
+}
+
+test "lock magic requires v and digits" {
+    assert is_locked_source("MUNINN-NOTE-LOCK v2\nbody")
+    assert is_locked_source("MUNINN-NOTE-LOCK v12\r\n")
+    assert !is_locked_source("MUNINN-NOTE-LOCK v\n")
+    assert !is_locked_source("MUNINN-NOTE-LOCK v2x\n")
+    assert !is_locked_source("# MUNINN-NOTE-LOCK v2\n")
+}
+
+test "MemFs scan skips dots, depth 13, and counts non-UTF-8" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/vault/sub")?
+        std.sys.Fs.make_dir_all("/vault/.hidden")?
+        std.sys.Fs.make_dir_all("/vault/.obsidian")?
+        std.sys.write_text("/vault/Home.md", "# Home\n")?
+        std.sys.write_text("/vault/Case.MD", "# Case\n")?
+        std.sys.write_text("/vault/sub/Deep.md", "# Deep\n")?
+        std.sys.write_text("/vault/.hidden/Secret.md", "hidden\n")?
+        std.sys.write_text("/vault/.obsidian/app.json", "{}\n")?
+        std.sys.write_text("/vault/Locked.md", "MUNINN-NOTE-LOCK v2\nLOCKEDBODYSECRET\n")?
+        std.sys.write_text("/vault/pic.png", "png")?
+        let bad: Vec<u8> = [255u8, 254u8]
+        std.sys.Fs.write("/vault/Bad.md", bad)?
+        let base = "/vault"
+        let i: u64 = 1
+        while i <= 13 {
+            let next = "$base/d"
+            std.sys.Fs.make_dir_all(next)?
+            if i == 12 { std.sys.write_text("$next/Inside.md", "# Inside\n")? }
+            if i == 13 { std.sys.write_text("$next/TooDeep.md", "# TooDeep\n")? }
+            base = next
+            i += 1
+        }
+        let scan = scan_vault("/vault")?
+        assert has_rel(scan, "Home.md")
+        assert has_rel(scan, "Case.MD")
+        assert has_rel(scan, "sub/Deep.md")
+        assert has_rel(scan, "Locked.md")
+        assert !has_rel(scan, ".hidden/Secret.md")
+        assert !has_rel(scan, "Bad.md")
+        assert scan.skipped == 1
+        let inside = "d/d/d/d/d/d/d/d/d/d/d/d/Inside.md"
+        let too = "d/d/d/d/d/d/d/d/d/d/d/d/d/TooDeep.md"
+        assert has_rel(scan, inside)
+        assert !has_rel(scan, too)
+        let locked_at: Option<u64> = .None
+        let n: u64 = 0
+        while n < scan.notes.len() {
+            if scan.notes[n].rel == "Locked.md" { locked_at = .Some(n) }
+            n += 1
+        }
+        assert locked_at is .Some(_)
+        if locked_at is .Some(at) {
+            assert scan.notes[at].locked
+            assert scan.notes[at].title == "Locked"
+            assert scan.notes[at].source.len() == 0
+        }
+        assert scan.attachments.contains("pic.png")
+        let rels = note_rels(scan)
+        let j: u64 = 1
+        while j < rels.len() {
+            assert !(cmp_ci(rels[j], rels[j - 1]) is .Less)
+            j += 1
+        }
+    }
+}
+
+test "fixture scan lists notes, skipped count, locks, and deterministic order" {
+    provide { std.sys.Host } {
+    let root = fixture_root()?
+    let scan = scan_vault(root)?
+    assert has_rel(scan, "Home.md")
+    assert has_rel(scan, "Case.MD")
+    assert has_rel(scan, "sub/Deep.md")
+    assert has_rel(scan, "a/Dup.md")
+    assert has_rel(scan, "b/Dup.md")
+    assert has_rel(scan, "Locked.md")
+    assert has_rel(scan, "Bom.md")
+    assert has_rel(scan, "Crlf.md")
+    assert !has_rel(scan, "AliasLink.md")
+    assert !has_rel(scan, ".hidden/Secret.md")
+    assert !has_rel(scan, ".dotfile.md")
+    assert !has_rel(scan, "Bad.md")
+    assert !has_rel(scan, "d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11/d12/d13/TooDeep.md")
+    assert has_rel(scan, "d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11/d12/Inside.md")
+    assert scan.skipped >= 1
+    let locked = scan.notes.filter { n => n.locked }
+    assert locked.len() == 1
+    assert locked[0].rel == "Locked.md"
+    assert locked[0].source.len() == 0
+    assert scan.attachments.contains("pic.png")
+    assert scan.attachments.contains("Plan.excalidraw")
+    assert scan.attachments.contains("assets/img.png")
+    let rels = note_rels(scan)
+    let j: u64 = 1
+    while j < rels.len() {
+        assert !(cmp_ci(rels[j], rels[j - 1]) is .Less)
+        j += 1
+    }
+    let again = scan_vault(root)?
+    assert note_rels(again) == rels
+    }
+}
+
+test "TempDir scan skips a real symlink" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("vault-scan")?
+    defer { let _ = tmp.close_quiet() }
+    let root = tmp.path()
+    std.sys.write_text(std.path.join(root, "Home.md"), "# Home\n")?
+    std.sys.Fs.make_dir_all(std.path.join(root, ".hidden"))?
+    std.sys.write_text(std.path.join(std.path.join(root, ".hidden"), "Secret.md"), "nope\n")?
+    let scan = scan_vault(root)?
+    assert scan.notes.len() == 1
+    assert scan.notes[0].rel == "Home.md"
+    assert scan.notes[0].locked == false
+    assert scan.skipped == 0
+    }
+}
+
+test "frontmatter is read from unlocked notes" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/fm")?
+        std.sys.write_text("/fm/Note.md", "---\ntitle: Hello\ntags:\n  - work\n---\nbody\n")?
+        let scan = scan_vault("/fm")?
+        assert scan.notes.len() == 1
+        let front = note_frontmatter(scan.notes[0])
+        assert front.text("title") is .Some(t) && t == "Hello"
+    }
+}
