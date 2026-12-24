@@ -42,6 +42,30 @@ test "adding an attachment refreshes broken-link status" {
     }
 }
 
+test "same-size edit with restored mtime refreshes search" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vault-mtime")?
+        defer { let _ = tmp.close_quiet() }
+        let root = tmp.path()
+        let note = tmp.join("Home.md")?
+        std.sys.write_text(note, "# Home\nquiet orchard\n")?
+        let handler = load_handler(root)?
+        let step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"search_notes\",\"arguments\":{\"query\":\"orchard\"}}}")
+        assert step.0 is .Some(body) && body.contains("Home.md")
+        handler = refresh_handler(step.1)?
+        let before = std.sys.Fs.stat(note)?
+        std.sys.write_text(note, "# Home\nquiet meadow!\n")?
+        std.sys.Fs.set_times(note, .Omit, .At { value: before.modified })?
+        let restored = std.sys.Fs.stat(note)?
+        assert restored.len == before.len
+        assert restored.modified.ns == before.modified.ns
+        handler = refresh_handler(handler)?
+        step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"search_notes\",\"arguments\":{\"query\":\"orchard\"}}}")
+        assert step.0 is .Some(body) && !body.contains("Home.md")
+        assert step.1.index.revision >= 2
+    }
+}
+
 test "malformed JSON-RPC does not crash" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("vault-fuzz")?

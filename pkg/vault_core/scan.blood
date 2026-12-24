@@ -22,6 +22,9 @@ pub struct NoteRec {
     pub source: str
     pub size: u64
     pub mtime_ns: i64
+    pub ctime_ns: i64
+    pub inode: u64
+    pub inode_hi: u64
 }
 
 /// Result of scanning a vault root. Notes are sorted by case-insensitive path, then exact.
@@ -177,6 +180,9 @@ pub fn scan_vault(root: str) -> Scan needs { std.sys.Fs } fails { std.sys.IoErro
                             source,
                             size: meta.len,
                             mtime_ns: meta.modified.ns,
+                            ctime_ns: meta.changed.ns,
+                            inode: meta.inode,
+                            inode_hi: meta.inode_hi,
                         })
                     } else {
                         skipped += 1
