@@ -87,6 +87,16 @@ v1 follows Muninn rules only:
   `lint_vault` drop line-based findings whose referrer is locked and omit that body's links
   from the `links` total, while duplicate-title groups may still name that path
 
+## Refresh metadata
+
+Refresh fingerprints each visible note and attachment by path, size, mtime, inode, and a
+content hash. A chmod that leaves the file readable does not refresh. A same-size edit with
+the mtime restored, and an atomic replace, do refresh.
+
+Blood `0.0.22` on Windows reports a constant ctime and file ID for a rewritten file. Those
+fields are not used for refresh. The content hash still notices a same-size edit when the
+mtime is restored. CI asserts that Windows ctime and file ID stay unchanged across that edit.
+
 ## CI platforms
 
 Blood `v0.0.22` publishes `linux-x86_64`, `linux-arm64`, `macos-arm64`, and `windows-x86_64`.
