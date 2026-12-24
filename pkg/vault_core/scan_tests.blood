@@ -107,9 +107,11 @@ test "fixture scan lists notes, skipped count, locks, and deterministic order" {
     assert has_rel(scan, "d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11/d12/Inside.md")
     assert scan.skipped >= 1
     let locked = scan.notes.filter { n => n.locked }
-    assert locked.len() == 1
-    assert locked[0].rel == "Locked.md"
+    assert locked.len() == 2
+    assert has_rel(scan, "Locked.md")
+    assert has_rel(scan, "LockedLink.md")
     assert locked[0].source.len() == 0
+    assert locked[1].source.len() == 0
     assert scan.attachments.contains("pic.png")
     assert scan.attachments.contains("Plan.excalidraw")
     assert scan.attachments.contains("assets/img.png")
