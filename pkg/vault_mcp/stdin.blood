@@ -1,0 +1,83 @@
+//! Bounded stdin framing. An oversize line is discarded through its newline.
+
+namespace vault_mcp
+
+/// Largest accepted stdin line body, matching `std.io.DEFAULT_MAX_LINE_BYTES`.
+pub const MAX_STDIN_LINE: u64 = 1_048_576
+
+/// One framed stdin event.
+pub enum StdinFrame {
+    Line { bytes: Vec<u8> }
+    ParseError
+    Eof
+    NeedMore
+}
+
+/// Incremental newline framer. Bytes after a finished line stay buffered.
+pub struct StdinFramer {
+    buf: std.bytes.Bytes
+    discarding: bool
+    eof: bool
+}
+
+/// Empty framer.
+pub fn stdin_framer() -> StdinFramer {
+    StdinFramer { buf: std.bytes.Bytes.new(), discarding: false, eof: false }
+}
+
+/// Append a stdin chunk.
+pub fn framer_push(mut framer: StdinFramer, chunk: [u8]) {
+    if chunk.len() > 0 { framer.buf.push_bytes(chunk) }
+}
+
+/// Mark end of input. A trailing unterminated line is still delivered.
+pub fn framer_eof(mut framer: StdinFramer) {
+    framer.eof = true
+}
+
+priv fn body_end(view: [u8], end: u64) -> u64 {
+    if end > 0 && view[end - 1] == 13 { end - 1 } else { end }
+}
+
+/// Next complete frame, or `NeedMore` when another chunk is required.
+pub fn framer_next(mut framer: StdinFramer) -> StdinFrame {
+    loop {
+        let len = framer.buf.len()
+        let nl = std.bytes.find_byte(framer.buf.view_of(), 0, len, 10)
+        if framer.discarding {
+            if nl < len {
+                framer.buf.consume(nl + 1)
+                framer.discarding = false
+                return .ParseError
+            }
+            framer.buf.clear()
+            if framer.eof { return .Eof }
+            return .NeedMore
+        }
+        if nl < len {
+            let body = body_end(framer.buf.view_of(), nl)
+            if body > MAX_STDIN_LINE {
+                framer.buf.consume(nl + 1)
+                return .ParseError
+            }
+            let bytes = std.slice.to_vec(framer.buf.view_range(0, body))
+            framer.buf.consume(nl + 1)
+            return .Line { bytes }
+        }
+        let pending = framer.buf.len()
+        let body = body_end(framer.buf.view_of(), pending)
+        if body > MAX_STDIN_LINE {
+            framer.buf.clear()
+            if framer.eof { return .ParseError }
+            framer.discarding = true
+            return .NeedMore
+        }
+        if framer.eof {
+            if pending == 0 { return .Eof }
+            let bytes = std.slice.to_vec(framer.buf.view_range(0, body))
+            framer.buf.clear()
+            return .Line { bytes }
+        }
+        return .NeedMore
+    }
+}
