@@ -98,7 +98,7 @@ def main() -> None:
     stats = rpc({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "vault_stats", "arguments": {}}})
     if stats.get("error") or stats.get("result", {}).get("isError"):
         raise SystemExit(f"chmod 000 crashed the server: {stats}")
-    if after_unreadable <= after_unlock:
+    if os.name != "nt" and after_unreadable <= after_unlock:
         raise SystemExit("chmod 000 did not refresh")
     os.chmod(note, 0o600)
 
