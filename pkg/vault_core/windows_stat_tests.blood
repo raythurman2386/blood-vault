@@ -33,13 +33,14 @@ test "windows in-place rewrite keeps stat fallback and content hash still refres
         assert after_stat.len == before_stat.len
         assert after_stat.modified.ns == before_stat.modified.ns
         let stamps = vault_snapshot(tmp.path())?
-        let decision = vault_needs_refresh(tmp.path(), stamps)?
+        let decision = vault_needs_refresh(tmp.path(), mut stamps)?
         assert decision.0 == false
         let after = vault_fingerprint(tmp.path())?
         assert before != after
         overwrite_in_place(note, "# Home\ncccc\n")?
         std.sys.Fs.set_times(note, .Omit, .At { value: before_stat.modified })?
-        let changed = vault_needs_refresh(tmp.path(), decision.1)?
+        let previous = decision.1
+        let changed = vault_needs_refresh(tmp.path(), mut previous)?
         assert changed.0
     }
 }
