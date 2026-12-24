@@ -37,7 +37,7 @@ def wait_for_ctime(path: Path, previous: int) -> None:
 def rewrite_same_stat(path: Path, text: str) -> None:
     before = path.stat()
     time.sleep(0.02)
-    path.write_text(padded(text), encoding="utf-8")
+    path.write_bytes(padded(text).encode())
     os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
     if os.name != "nt":
         wait_for_ctime(path, before.st_ctime_ns)
@@ -50,7 +50,7 @@ def main() -> None:
     binary = sys.argv[1] if len(sys.argv) > 1 else "./vault-mcp"
     root = Path(tempfile.mkdtemp(prefix="vault-refresh-"))
     note = root / "Home.md"
-    note.write_text(padded("# Home\nquiet\n"), encoding="utf-8")
+    note.write_bytes(padded("# Home\nquiet\n").encode())
     proc = subprocess.Popen(
         [binary, "--vault", str(root)],
         stdin=subprocess.PIPE,
@@ -104,7 +104,7 @@ def main() -> None:
 
     current = note.stat()
     replacement = root / "Home.md.tmp"
-    replacement.write_text(padded("# Home\nopen again\n"), encoding="utf-8")
+    replacement.write_bytes(padded("# Home\nopen again\n").encode())
     os.utime(replacement, ns=(current.st_atime_ns, current.st_mtime_ns))
     os.replace(replacement, note)
     after_replace = revision()
