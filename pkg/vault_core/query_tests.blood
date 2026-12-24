@@ -167,14 +167,8 @@ test "lint parity matches muninn-vault-lint on fixture, locked, and odd vaults" 
         let bad: Vec<u8> = [255u8, 254u8]
         std.sys.Fs.write(odd.join("Bad.md")?, bad)?
         std.sys.write_text(std.path.join(odd.join("sub")?, "Deep.md"), "# Deep\n")?
-        let linked = try {
-            std.sys.Fs.symlink("Visible.md", odd.join("AliasLink.md")?)?
-            true
-        } catch {
-            std.sys.IoError { .. } => false,
-        }
-        if linked { assert_lint_parity(odd.path(), true)? }
-        else { assert_lint_parity(odd.path(), true)? }
+        std.sys.Fs.symlink("Visible.md", odd.join("AliasLink.md")?)?
+        assert_lint_parity(odd.path(), true)?
         assert_lint_parity(odd.path(), false)?
     }
 }
