@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Prove a blood-vault change end to end with the pinned Blood 0.0.22 toolchain, fixture CLI and MCP smokes, and a read-only vault hash.
+description: Prove a blood-vault change end to end with the pinned Blood 0.0.22 toolchain, fixture CLI and MCP smokes, and a read-only hash of a temporary vault copy.
 ---
 
 # Verify blood-vault
@@ -51,14 +51,25 @@ blood build vault_mcp.main -o vault-mcp
 
 On Windows the binaries are `vault.exe` and `vault-mcp.exe`.
 
-## 3. CLI on the fixture vault
+## 3. Temporary vault copy
+
+Copy the fixture vault to a temp directory and run the CLI and MCP checks against that copy. Do not hash or serve `fixtures/edge_cases` in place.
 
 ```sh
-./vault scan fixtures/edge_cases
-./vault stats fixtures/edge_cases
-./vault lint fixtures/edge_cases; test $? -eq 1
-./vault search fixtures/edge_cases orchard
-./vault read fixtures/edge_cases Locked
+vault_copy="$(mktemp -d)/edge_cases"
+cp -a fixtures/edge_cases "$vault_copy"
+```
+
+Take the before hash from step 6 now, before the CLI and MCP commands.
+
+## 4. CLI on the temporary vault
+
+```sh
+./vault scan "$vault_copy"
+./vault stats "$vault_copy"
+./vault lint "$vault_copy"; test $? -eq 1
+./vault search "$vault_copy" orchard
+./vault read "$vault_copy" Locked
 ```
 
 Expect these lines:
@@ -69,13 +80,13 @@ Expect these lines:
 - search prints `Search Body.md` and `Search Title.md`
 - locked read prints `Locked`, `Locked.md`, `locked: true` and does not print `LOCKEDBODYSECRET`
 
-## 4. MCP stdio and the Python client
+## 5. MCP stdio and the Python client
 
 ```sh
-python3 scripts/test_stdin_recovery.py ./vault-mcp fixtures/edge_cases
-python3 - <<'PY'
-import json, subprocess
-proc = subprocess.Popen(["./vault-mcp", "--vault", "fixtures/edge_cases"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+python3 scripts/test_stdin_recovery.py ./vault-mcp "$vault_copy"
+python3 - "$vault_copy" <<'PY'
+import json, subprocess, sys
+proc = subprocess.Popen(["./vault-mcp", "--vault", sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 def rpc(obj):
     proc.stdin.write(json.dumps(obj) + "\n"); proc.stdin.flush()
     if "id" not in obj: return None
@@ -95,27 +106,34 @@ print("mcp stdio ok")
 PY
 python3 -m venv .venv-mcp
 .venv-mcp/bin/python -m pip install 'mcp==2.4.1'
-.venv-mcp/bin/python scripts/mcp_client_smoke.py ./vault-mcp fixtures/edge_cases
+.venv-mcp/bin/python scripts/mcp_client_smoke.py ./vault-mcp "$vault_copy"
 # Windows: .venv-mcp/Scripts/python.exe
 ```
 
-`test_stdin_recovery.py` must print `stdin recovery ok`: one oversize line and one invalid UTF-8 line each produce exactly one `-32700` with `id` null, then `ping` still works.
+`test_stdin_recovery.py` must print `stdin recovery ok`: one oversize line and one invalid UTF-8 line each produce exactly one `-32700` with `id` null, then `ping` still works. The same single parse error is required when either bad line ends at EOF with no trailing newline, and the server then exits 0.
 
-## 5. Read-only vault hash
+## 6. Read-only vault hash
 
-Hash the fixture vault, run the CLI and MCP commands above, then hash again. The two hashes must match.
+Take the before hash immediately after the temporary copy in step 3, then hash again after the CLI and MCP commands. Include each relative path, file bytes or symlink target, mode, mtime, and size. The two hashes must match.
 
 ```sh
-python3 - <<'PY'
-import hashlib, os, pathlib
-root = pathlib.Path("fixtures/edge_cases")
+python3 - "$vault_copy" <<'PY'
+import hashlib, os, pathlib, stat, sys
+root = pathlib.Path(sys.argv[1])
 h = hashlib.sha256()
 for dirpath, dirnames, filenames in os.walk(root):
     dirnames.sort(); filenames.sort()
     for name in filenames:
         path = pathlib.Path(dirpath) / name
+        info = path.lstat()
         h.update(str(path.relative_to(root)).encode())
-        h.update(path.read_bytes() if not path.is_symlink() else os.readlink(path).encode())
+        h.update(str(stat.S_IMODE(info.st_mode)).encode())
+        h.update(str(info.st_mtime_ns).encode())
+        h.update(str(info.st_size).encode())
+        if path.is_symlink():
+            h.update(os.readlink(path).encode())
+        else:
+            h.update(path.read_bytes())
 print(h.hexdigest())
 PY
 ```

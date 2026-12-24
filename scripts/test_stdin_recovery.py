@@ -56,7 +56,31 @@ def main() -> None:
             raise SystemExit(f"parse error id was not null: {item}")
     if len(pings) != 1 or pings[0].get("result") != {}:
         raise SystemExit(f"server did not keep serving after bad frames: {out!r}")
+    eof_case(binary, vault, b"y" * (1024 * 1024 + 8), "oversize EOF")
+    eof_case(binary, vault, b"\xff\xfe not utf-8", "invalid UTF-8 EOF")
     print("stdin recovery ok")
+
+
+def eof_case(binary: str, vault: str, payload: bytes, label: str) -> None:
+    proc = subprocess.Popen(
+        [binary, "--vault", vault],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert proc.stdin is not None
+    proc.stdin.write(payload)
+    proc.stdin.close()
+    out = proc.stdout.read().decode()
+    code = proc.wait(timeout=10)
+    got = frames(out)
+    errors = [item for item in got if item.get("error", {}).get("code") == -32700]
+    if code != 0:
+        raise SystemExit(f"{label}: server exit {code}")
+    if len(errors) != 1 or len(got) != 1:
+        raise SystemExit(f"{label}: expected one parse error, got {out!r}")
+    if errors[0].get("id") is not None:
+        raise SystemExit(f"{label}: parse error id was not null: {errors[0]}")
 
 
 if __name__ == "__main__":

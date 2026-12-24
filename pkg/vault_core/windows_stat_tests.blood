@@ -1,0 +1,46 @@
+//! Windows Blood 0.0.22 stat fallback. Refresh uses a content hash instead.
+
+namespace vault_core
+
+priv fn windows_host() -> bool needs { std.sys.Env } {
+    std.sys.Env.var("OS") is .Some(value) && value == "Windows_NT"
+}
+
+priv fn overwrite_in_place(path: str, text: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Truncate)?
+    let wrote = try {
+        std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    std.sys.Fs.close(move fd)?
+    wrote
+}
+
+test "windows in-place rewrite keeps stat fallback and content hash still refreshes" {
+    provide { std.sys.Host } {
+        if !windows_host() { return }
+        let tmp = std.r#test.TempDir.with_prefix("vault-win-stat")?
+        defer { let _ = tmp.close_quiet() }
+        let note = tmp.join("Home.md")?
+        std.sys.write_text(note, "# Home\naaaa\n")?
+        let before_stat = std.sys.Fs.stat(note)?
+        let before = vault_fingerprint(tmp.path())?
+        assert overwrite_in_place(note, "# Home\nbbbb\n")?
+        std.sys.Fs.set_times(note, .Omit, .At { value: before_stat.modified })?
+        let after_stat = std.sys.Fs.stat(note)?
+        assert after_stat.len == before_stat.len
+        assert after_stat.modified.ns == before_stat.modified.ns
+        let stamps = vault_snapshot(tmp.path())?
+        let decision = vault_needs_refresh(tmp.path(), mut stamps)?
+        assert decision.0 == false
+        let after = vault_fingerprint(tmp.path())?
+        assert before != after
+        overwrite_in_place(note, "# Home\ncccc\n")?
+        std.sys.Fs.set_times(note, .Omit, .At { value: before_stat.modified })?
+        let previous = decision.1
+        let changed = vault_needs_refresh(tmp.path(), mut previous)?
+        assert changed.0
+    }
+}

@@ -197,6 +197,7 @@ jobs:
           print("mcp smoke ok")
           PY
           python3 scripts/test_stdin_recovery.py "$mcp" fixtures/edge_cases
+          python3 scripts/test_refresh_metadata.py "$mcp"
 
       - name: MCP client smoke
         run: |

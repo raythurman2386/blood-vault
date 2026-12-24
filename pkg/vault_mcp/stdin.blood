@@ -51,7 +51,10 @@ pub fn framer_next(mut framer: StdinFramer) -> StdinFrame {
                 return .ParseError
             }
             framer.buf.clear()
-            if framer.eof { return .Eof }
+            if framer.eof {
+                framer.discarding = false
+                return .ParseError
+            }
             return .NeedMore
         }
         if nl < len {

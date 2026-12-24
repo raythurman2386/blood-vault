@@ -1,0 +1,76 @@
+//! Shared vault walk. Scan and the refresh stat walk use these inclusion rules.
+
+namespace vault_core
+
+/// One visible file found by the vault walk. `note` is true for a Markdown note.
+pub struct WalkFile {
+    pub rel: str
+    pub path: str
+    pub name: str
+    pub note: bool
+}
+
+/// Files and folders the Muninn walk includes. Hidden names, symlinks and depth past 12 are omitted.
+pub struct Walk {
+    pub files: Vec<WalkFile>
+    pub dirs: Vec<str>
+    pub empty_stems: u64
+}
+
+priv struct DirJob {
+    path: str
+    rel: str
+    depth: u64
+}
+
+/// Walk `root` with the same inclusion rules scan and refresh share. Does not read file bodies.
+pub fn walk_vault(root: str) -> Walk needs { std.sys.Fs } fails { std.sys.IoError } {
+    let st = std.sys.Fs.stat(root)?
+    if !(st.kind is .Dir) {
+        fail std.sys.io(std.sys.IoKind.NotDir, root)
+    }
+    let files: Vec<WalkFile> = []
+    let dirs: Vec<str> = [""]
+    let empty_stems: u64 = 0
+    let stack: Vec<DirJob> = [DirJob { path: root.clone(), rel: "", depth: 0 }]
+    while stack.len() > 0 {
+        let job = try { stack.pop()? } catch { std.NotFound { .. } => break }
+        let entries = try {
+            std.sys.Fs.list(job.path)?
+        } catch {
+            std.sys.IoError { .. } => {
+                if job.rel.len() == 0 {
+                    fail std.sys.io(std.sys.IoKind.NotFound, root)
+                }
+                continue
+            },
+        }
+        for entry in entries {
+            if entry.name.starts_with(".") { continue }
+            if entry.kind is .Symlink { continue }
+            if entry.kind is .Dir {
+                if job.depth < MAX_FOLDER_DEPTH {
+                    let rel = rel_join(job.rel, entry.name)
+                    let path = std.path.join(job.path, entry.name)
+                    dirs.push(rel.clone())
+                    stack.push(DirJob { path, rel, depth: job.depth + 1 })
+                }
+            } else if entry.kind is .File {
+                let rel = rel_join(job.rel, entry.name)
+                let path = std.path.join(job.path, entry.name)
+                if ends_with_md(entry.name) {
+                    if stem_of(entry.name).len() == 0 {
+                        empty_stems += 1
+                        continue
+                    }
+                    files.push(WalkFile { rel, path, name: entry.name.clone(), note: true })
+                } else {
+                    files.push(WalkFile { rel, path, name: entry.name.clone(), note: false })
+                }
+            }
+        }
+    }
+    files.sort_by(|a: WalkFile, b: WalkFile| -> std.Ordering { cmp_ci(a.rel, b.rel) })
+    dirs.sort_by(|a: str, b: str| -> std.Ordering { cmp_ci(a, b) })
+    Walk { files, dirs, empty_stems }
+}
