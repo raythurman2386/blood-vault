@@ -1,6 +1,23 @@
-//! Stat- and content-based vault fingerprint. Refresh never writes inside the vault.
+//! Stat-gated vault refresh. Refresh never writes inside the vault.
+//!
+//! An unchanged call stats visible files and does not read their bytes. Content is hashed
+//! only when ctime changed, or on Windows where ctime and file ID may not move.
 
 namespace vault_core
+
+/// One visible note or attachment, recorded without reading the file body.
+@derive(std.Eq, std.Show)
+pub struct FileStamp {
+    pub rel: str
+    pub note: bool
+    pub readable: bool
+    pub size: u64
+    pub mtime_ns: i64
+    pub ctime_ns: i64
+    pub inode: u64
+    pub inode_hi: u64
+    pub content_hash: u64
+}
 
 @overflow(wrap)
 priv fn hash_bytes(bytes: Vec<u8>) -> u64 {
@@ -20,48 +37,158 @@ priv fn file_hash(path: str) -> u64 needs { std.sys.Fs } {
     }
 }
 
-priv fn append_meta(mut out: str, rel: str, size: u64, mtime_ns: i64, inode: u64, inode_hi: u64, content: u64) {
-    out.push(rel)
-    out.push(":")
-    out.push_u64(size)
-    out.push(":")
-    out.push_i64(mtime_ns)
-    out.push(":")
-    out.push_u64(inode)
-    out.push(":")
-    out.push_u64(inode_hi)
-    out.push(":")
-    out.push_u64(content)
-    out.push(";")
+priv fn mode_readable(mode: u16) -> bool {
+    if mode == 0 { return true }
+    (mode & 292) != 0
 }
 
-priv fn append_stat(mut out: str, root: str, rel: str) needs { std.sys.Fs } {
-    let path = std.path.join(root, rel)
+priv fn windows_stat_fallback() -> bool needs { std.sys.Env } {
+    std.sys.Env.var("OS") is .Some(value) && value == "Windows_NT"
+}
+
+priv fn stamp_of(rel: str, note: bool, path: str) -> FileStamp needs { std.sys.Fs } {
     try {
         let st = std.sys.Fs.stat(path)?
-        append_meta(mut out, rel, st.len, st.modified.ns, st.inode, st.inode_hi, file_hash(path))
+        FileStamp {
+            rel: rel.clone(),
+            note,
+            readable: mode_readable(st.mode),
+            size: st.len,
+            mtime_ns: st.modified.ns,
+            ctime_ns: st.changed.ns,
+            inode: st.inode,
+            inode_hi: st.inode_hi,
+            content_hash: 0,
+        }
     } catch {
-        std.sys.IoError { .. } => {
-            out.push(rel)
-            out.push(":missing;")
+        std.sys.IoError { .. } => FileStamp {
+            rel: rel.clone(),
+            note,
+            readable: false,
+            size: 0,
+            mtime_ns: 0,
+            ctime_ns: 0,
+            inode: 0,
+            inode_hi: 0,
+            content_hash: 0,
         },
     }
 }
 
-/// Fingerprint of visible notes and attachments: path, size, mtime, inode and content hash.
-/// A chmod that leaves content, size, mtime and inode unchanged does not change the fingerprint.
+priv fn fill_hash(move stamp: FileStamp, root: str) -> FileStamp needs { std.sys.Fs } {
+    let content_hash = if stamp.readable { file_hash(std.path.join(root, stamp.rel)) } else { 0 }
+    FileStamp {
+        rel: stamp.rel.clone(),
+        note: stamp.note,
+        readable: stamp.readable,
+        size: stamp.size,
+        mtime_ns: stamp.mtime_ns,
+        ctime_ns: stamp.ctime_ns,
+        inode: stamp.inode,
+        inode_hi: stamp.inode_hi,
+        content_hash,
+    }
+}
+
+/// Stat every visible note and attachment. Does not read file contents.
+pub fn vault_stamps(root: str) -> Vec<FileStamp> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let st = std.sys.Fs.stat(root)?
+    if !(st.kind is .Dir) {
+        fail std.sys.io(std.sys.IoKind.NotDir, root)
+    }
+    let stamps: Vec<FileStamp> = []
+    let stack: Vec<DirJob> = [DirJob { path: root.clone(), rel: "", depth: 0 }]
+    while stack.len() > 0 {
+        let job = try { stack.pop()? } catch { std.NotFound { .. } => break }
+        let entries = try {
+            std.sys.Fs.list(job.path)?
+        } catch {
+            std.sys.IoError { .. } => {
+                if job.rel.len() == 0 { fail std.sys.io(std.sys.IoKind.NotFound, root) }
+                continue
+            },
+        }
+        for entry in entries {
+            if entry.name.starts_with(".") { continue }
+            if entry.kind is .Symlink { continue }
+            if entry.kind is .Dir {
+                if job.depth < MAX_FOLDER_DEPTH {
+                    let rel = rel_join(job.rel, entry.name)
+                    let path = std.path.join(job.path, entry.name)
+                    stack.push(DirJob { path, rel, depth: job.depth + 1 })
+                }
+            } else if entry.kind is .File {
+                let rel = rel_join(job.rel, entry.name)
+                let path = std.path.join(job.path, entry.name)
+                if ends_with_md(entry.name) {
+                    if stem_of(entry.name).len() == 0 { continue }
+                    stamps.push(stamp_of(rel, true, path))
+                } else {
+                    stamps.push(stamp_of(rel, false, path))
+                }
+            }
+        }
+    }
+    stamps.sort_by(|a: FileStamp, b: FileStamp| -> std.Ordering { cmp_ci(a.rel, b.rel) })
+    stamps
+}
+
+/// Snapshot used after a load: stats plus a content hash of each readable file.
+pub fn vault_snapshot(root: str) -> Vec<FileStamp> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let stamps = vault_stamps(root)?
+    let out: Vec<FileStamp> = []
+    for stamp in stamps {
+        out.push(fill_hash(stamp.clone(), root))
+    }
+    out
+}
+
+priv fn same_identity(a: FileStamp, b: FileStamp) -> bool {
+    a.rel == b.rel && a.note == b.note && a.readable == b.readable && a.size == b.size && a.mtime_ns == b.mtime_ns && a.inode == b.inode && a.inode_hi == b.inode_hi
+}
+
+/// True when the vault changed in a way refresh must reload. Updates `stamps` when only
+/// ctime moved and the content hash is unchanged, so a readable chmod does not reload.
+pub fn vault_needs_refresh(root: str, mut stamps: Vec<FileStamp>) -> (bool, Vec<FileStamp>) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let next = vault_stamps(root)?
+    if next.len() != stamps.len() { return (true, next) }
+    let windows = windows_stat_fallback()
+    let i: u64 = 0
+    let updated: Vec<FileStamp> = []
+    let changed = false
+    while i < next.len() {
+        let before = stamps[i].clone()
+        let now = next[i].clone()
+        if !same_identity(before, now) {
+            changed = true
+            updated.push(now)
+        } else if windows || now.ctime_ns != before.ctime_ns {
+            let hashed = fill_hash(move now, root)
+            if hashed.content_hash != before.content_hash { changed = true }
+            updated.push(hashed)
+        } else {
+            updated.push(before)
+        }
+        i += 1
+    }
+    (changed, updated)
+}
+
+/// Content fingerprint for tests: path, size, mtime, inode and content hash.
 pub fn vault_fingerprint(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    let scan = scan_vault(root)?
+    let stamps = vault_snapshot(root)?
     let out = ""
-    for note in scan.notes {
-        let path = std.path.join(root, note.rel)
-        append_meta(mut out, note.rel, note.size, note.mtime_ns, note.inode, note.inode_hi, file_hash(path))
+    for stamp in stamps {
+        out.push(stamp.rel)
+        out.push(":")
+        out.push_u64(stamp.size)
+        out.push(":")
+        out.push_i64(stamp.mtime_ns)
+        out.push(":")
+        out.push_u64(stamp.inode)
+        out.push(":")
+        out.push_u64(stamp.content_hash)
+        out.push(";")
     }
-    out.push("attachments:")
-    for rel in scan.attachments {
-        append_stat(mut out, root, rel)
-    }
-    out.push("skipped:")
-    out.push_u64(scan.skipped)
     out
 }

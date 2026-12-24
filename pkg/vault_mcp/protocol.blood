@@ -11,7 +11,7 @@ pub struct McpHandler {
     pub links_text: str
     pub lint_json: str
     pub lint_json_no_fragments: str
-    pub fingerprint: str
+    pub stamps: Vec<vault_core.FileStamp>
     pub initialized: bool
 }
 
@@ -24,22 +24,25 @@ pub fn load_handler(root: str) -> McpHandler needs { std.sys.Fs, vault_core.Lint
     let links_text = vault_core.list_links_text(vault_core.list_links(root)?)
     let lint_json = vault_core.lint_json_compact(vault_core.lint_vault(root, true)?)
     let lint_json_no_fragments = vault_core.lint_json_compact(vault_core.lint_vault(root, false)?)
-    let fingerprint = vault_core.vault_fingerprint(root)?
+    let stamps = vault_core.vault_snapshot(root)?
     McpHandler {
         root: root.clone(),
         index,
         links_text,
         lint_json,
         lint_json_no_fragments,
-        fingerprint,
+        stamps,
         initialized: false,
     }
 }
 
-/// Rebuild the in-memory index when note stats changed. Never writes the vault.
-pub fn refresh_handler(move handler: McpHandler) -> McpHandler needs { std.sys.Fs, vault_core.LintCache } fails { std.sys.IoError } {
-    let next = vault_core.vault_fingerprint(handler.root)?
-    if next == handler.fingerprint { return handler }
+/// Rebuild the in-memory index when the stat gate says the vault changed. Never writes the vault.
+pub fn refresh_handler(move handler: McpHandler) -> McpHandler needs { std.sys.Fs, std.sys.Env, vault_core.LintCache } fails { std.sys.IoError } {
+    let decision = vault_core.vault_needs_refresh(handler.root, mut handler.stamps)?
+    if !decision.0 {
+        handler.stamps = decision.1
+        return handler
+    }
     let rev = handler.index.revision + 1
     let initialized = handler.initialized
     let loaded = load_handler(handler.root)?

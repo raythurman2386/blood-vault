@@ -89,9 +89,12 @@ v1 follows Muninn rules only:
 
 ## Refresh metadata
 
-Refresh fingerprints each visible note and attachment by path, size, mtime, inode, and a
-content hash. A chmod that leaves the file readable does not refresh. A same-size edit with
-the mtime restored, and an atomic replace, do refresh.
+Refresh stats each visible note and attachment by path, size, mtime, ctime, inode, and
+readability. An unchanged call does not read file bytes. Content is hashed only when ctime
+changed, or on Windows where ctime and file ID may not move. A chmod that leaves the file
+readable does not refresh. A same-size edit with the mtime restored, including locking or
+unlocking that way, and an atomic replace, do refresh. A note that becomes unreadable is
+skipped and does not crash the server.
 
 Blood `0.0.22` on Windows is documented as falling back to size and mtime when ctime and file
 IDs do not distinguish a rewrite. Refresh does not rely on those fields. The content hash
