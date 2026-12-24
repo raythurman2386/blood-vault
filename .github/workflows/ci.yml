@@ -73,3 +73,9 @@ jobs:
           ./vault --version
           ./vault --help >/dev/null
           ./vault-mcp --version
+          ./vault scan fixtures/edge_cases >/dev/null
+          ./vault links fixtures/edge_cases >/dev/null
+          ./vault tags fixtures/edge_cases >/dev/null
+          ./vault search fixtures/edge_cases orchard >/dev/null
+          ./vault orphans fixtures/edge_cases >/dev/null
+          ./vault lint fixtures/edge_cases >/dev/null || test $? -eq 1

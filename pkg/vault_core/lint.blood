@@ -1,0 +1,19 @@
+//! Lint adapter over muninn-vault-lint so results stay identical.
+
+namespace vault_core
+
+/// Lint a vault with muninn-vault-lint.
+pub fn lint_vault(root: str, check_fragments: bool) -> muninn_vault_lint.Report needs { std.sys.Fs } fails { std.sys.IoError } {
+    muninn_vault_lint.lint_vault(root, muninn_vault_lint.Options { check_fragments })?
+}
+
+/// Pretty JSON for a lint report, matching muninn-vault-lint `--json`.
+pub fn lint_json(report: muninn_vault_lint.Report) -> str {
+    let encoded: str = std.json.encode_pretty<muninn_vault_lint.Report>(report)
+    "$encoded\n"
+}
+
+/// Human lint report, matching muninn-vault-lint.
+pub fn lint_text(report: muninn_vault_lint.Report) -> str {
+    muninn_vault_lint.render_report(report)
+}
