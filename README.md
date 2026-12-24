@@ -96,11 +96,11 @@ readable does not refresh. A same-size edit with the mtime restored, including l
 unlocking that way, and an atomic replace, do refresh. A note that becomes unreadable is
 skipped and does not crash the server.
 
-Blood `0.0.22` on Windows is documented as falling back to size and mtime when ctime and file
-IDs do not distinguish a rewrite. Refresh does not rely on those fields. The content hash
-still notices a same-size in-place edit when the mtime is restored. The Windows CI test
-overwrites a note in place, restores its mtime, and asserts that ctime and file ID stayed
-unchanged while the fingerprint still changed.
+On Windows, Blood `0.0.22` does not give refresh a stable stat signal for every rewrite:
+CI has seen both an unchanged ctime and a changed ctime after an in-place edit. Refresh
+therefore hashes file content on Windows even when size, mtime, and file ID match. The
+Windows CI test overwrites a note in place, restores its mtime, and asserts that the
+fingerprint and the refresh gate still notice the edit.
 
 ## CI platforms
 
