@@ -4,6 +4,11 @@ namespace vault_mcp
 
 pub const VERSION: str = "0.1.0"
 
+/// JSON-RPC parse error used when a stdin line cannot be read as a frame.
+pub fn parse_error_frame() -> str {
+    "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}"
+}
+
 pub fn usage_text() -> str {
     "vault-mcp — read-only stdio MCP server for a Muninn vault\n\nUsage:\n  vault-mcp --vault PATH\n  vault-mcp --help\n  vault-mcp --version\n"
 }
@@ -58,25 +63,36 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     let reader = std.io.StdinLineReader.new(std.io.Options.default())
     loop {
         let line = try {
-            reader.next_line()?
+            reader.next_line_bytes()?
         } catch {
             std.sys.IoError { .. } => {
                 std.sys.Stdio.eprintln("error: stdin read failed")
                 return 2
             },
-            std.Malformed { .. } => {
-                std.sys.Stdio.eprintln("error: stdin was not UTF-8")
-                return 2
-            },
             std.io.TooLong { .. } => {
-                std.sys.Stdio.eprintln("error: stdin line too long")
-                return 2
+                let frame = "${parse_error_frame()}\n"
+                if !write_out(frame) { return 1 }
+                reader = std.io.StdinLineReader.new(std.io.Options.default())
+                continue
             },
         }
         if line is .None { break }
-        if line is .Some(payload) {
+        if line is .Some(bytes) {
+            let payload = try {
+                std.text.from_utf8(bytes)?
+            } catch {
+                std.Malformed { .. } => {
+                    let frame = "${parse_error_frame()}\n"
+                    if !write_out(frame) { return 1 }
+                    continue
+                },
+            }
             if payload.trim().len() == 0 { continue }
             if server.handle_str(payload) is .Some(reply) {
+                if reply.contains("\n") {
+                    std.sys.Stdio.eprintln("error: MCP response was not a single line")
+                    return 1
+                }
                 let frame = "$reply\n"
                 if !write_out(frame) { return 1 }
             }
@@ -88,4 +104,5 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
 test "mcp version matches core" {
     assert VERSION == vault_core.VERSION
     assert usage_text().contains("--vault")
+    assert parse_error_frame().contains("-32700")
 }
