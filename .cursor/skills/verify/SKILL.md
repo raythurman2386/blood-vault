@@ -93,8 +93,10 @@ assert "ZLOCKEDLINK" not in json.dumps(lint), lint
 proc.stdin.close(); proc.wait(timeout=10)
 print("mcp stdio ok")
 PY
-python3 -m pip install --user 'mcp==2.4.1'
-python3 scripts/mcp_client_smoke.py ./vault-mcp fixtures/edge_cases
+python3 -m venv .venv-mcp
+.venv-mcp/bin/python -m pip install 'mcp==2.4.1'
+.venv-mcp/bin/python scripts/mcp_client_smoke.py ./vault-mcp fixtures/edge_cases
+# Windows: .venv-mcp/Scripts/python.exe
 ```
 
 `test_stdin_recovery.py` must print `stdin recovery ok`: one oversize line and one invalid UTF-8 line each produce exactly one `-32700` with `id` null, then `ping` still works.

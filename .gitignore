@@ -8,5 +8,6 @@
 *.obj
 /vault
 /vault-mcp
+.venv-mcp/
 /vault_cli
 /vault_mcp

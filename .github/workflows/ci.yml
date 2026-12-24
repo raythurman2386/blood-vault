@@ -203,5 +203,11 @@ jobs:
           set -euo pipefail
           mcp=./vault-mcp
           if [ -f ./vault-mcp.exe ]; then mcp=./vault-mcp.exe; fi
-          python3 -m pip install --user 'mcp==2.4.1'
-          python3 scripts/mcp_client_smoke.py "$mcp" fixtures/edge_cases
+          python3 -m venv .venv-mcp
+          if [ -x .venv-mcp/bin/python ]; then
+            py=.venv-mcp/bin/python
+          else
+            py=.venv-mcp/Scripts/python.exe
+          fi
+          "$py" -m pip install 'mcp==2.4.1'
+          "$py" scripts/mcp_client_smoke.py "$mcp" fixtures/edge_cases
