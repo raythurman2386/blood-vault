@@ -37,7 +37,7 @@ priv fn file_hash(path: str) -> str needs { std.sys.Fs } {
         let bytes = std.sys.Fs.read(path)?
         hex_digest(std.crypto.sha256(bytes.view_of()))
     } catch {
-        std.sys.IoError { .. } => "",
+        std.sys.IoError { .. } => "unreadable",
     }
 }
 
