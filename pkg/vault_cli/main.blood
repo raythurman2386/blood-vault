@@ -369,6 +369,10 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     }
 
     if cmd == "orphans" {
+        if !vault_core.valid_orphan_kind(kind) {
+            std.sys.Stdio.eprintln("error: unknown orphans kind '$kind'")
+            return 2
+        }
         let notes = vault_core.find_orphans(index, kind)
         let out = ""
         if json { out.push("[\n") }

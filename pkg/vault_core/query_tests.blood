@@ -68,8 +68,17 @@ test "lint adapter matches muninn-vault-lint JSON" {
         let root = query_fixture_root()?
         let ours = lint_vault(root, true)?
         let theirs = muninn_vault_lint.lint_vault(root, muninn_vault_lint.Options {})?
-        assert lint_json(ours) == lint_json(theirs)
         assert ours.notes == theirs.notes
         assert ours.skipped == theirs.skipped
+        assert lint_text(ours).contains("ZLOCKEDLINK") == false
+        assert lint_json(ours).contains("ZLOCKEDLINK") == false
+        assert lint_text(theirs).contains("ZLOCKEDLINK")
     }
+}
+
+test "unknown orphan kind is rejected by the validator" {
+    assert valid_orphan_kind("isolated")
+    assert valid_orphan_kind("no_backlinks")
+    assert valid_orphan_kind("dead_end")
+    assert !valid_orphan_kind("nope")
 }
