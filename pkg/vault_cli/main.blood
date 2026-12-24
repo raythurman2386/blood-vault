@@ -103,7 +103,12 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
             i = pair.1
         } else if arg == "--limit" {
             let pair = take_flag_value(args, i)
-            limit = std.num.parse_u64(pair.0) ?? 50
+            if parse_limit_flag(pair.0) is .Some(n) {
+                limit = n
+            } else {
+                std.sys.Stdio.eprintln("error: --limit must be a positive integer")
+                return 2
+            }
             i = pair.1
         } else if arg == "--from" {
             let pair = take_flag_value(args, i)
@@ -437,4 +442,21 @@ test "usage lists lint and search" {
     assert usage_text().contains("vault lint")
     assert usage_text().contains("vault search")
     assert VERSION == vault_core.VERSION
+}
+
+priv fn parse_limit_flag(text: str) -> Option<u64> {
+    let parsed = try {
+        std.num.parse_u64(text)?
+    } catch {
+        std.Overflow { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    if parsed == 0 { .None } else { .Some(parsed) }
+}
+
+test "limit flag rejects non-integers and negatives" {
+    assert parse_limit_flag("abc") is .None
+    assert parse_limit_flag("-1") is .None
+    assert parse_limit_flag("0") is .None
+    assert parse_limit_flag("50") is .Some(n) && n == 50
 }

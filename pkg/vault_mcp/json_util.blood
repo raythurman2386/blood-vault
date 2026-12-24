@@ -20,15 +20,6 @@ pub fn field_str(raw: [u8], key: str) -> Option<str> {
     }
 }
 
-pub fn field_u64(raw: [u8], key: str, fallback: u64) -> u64 {
-    if raw.len == 0 { return fallback }
-    try {
-        std.json.Cursor.new(raw).field(key)?.as_u64()?
-    } catch {
-        std.json.Bad { .. } => fallback,
-    }
-}
-
 pub fn field_bool(raw: [u8], key: str, fallback: bool) -> bool {
     if raw.len == 0 { return fallback }
     try {
@@ -46,4 +37,60 @@ pub fn args_of(params: [u8]) -> [u8] {
     } catch {
         std.json.Bad { .. } => params,
     }
+}
+
+/// Tool arguments must be omitted or a JSON object. An array or scalar is rejected.
+pub fn arguments_error(params: [u8]) -> Option<str> {
+    if params.len == 0 { return .None }
+    try {
+        let root = std.json.Cursor.new(params)
+        if !(root.kind()? is .Object) { return .Some("params must be an object") }
+        if root.get_field("arguments")? is .Some(args) {
+            if !(args.kind()? is .Object) { return .Some("arguments must be an object") }
+        }
+        .None
+    } catch {
+        std.json.Bad { .. } => .Some("arguments must be an object"),
+    }
+}
+
+priv fn present_field(raw: [u8], key: str) -> Option<std.json.Cursor> {
+    if raw.len == 0 { return .None }
+    try {
+        std.json.Cursor.new(raw).get_field(key)?
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+}
+
+/// `.Some(message)` when `key` is present and is not a string.
+pub fn string_field_error(raw: [u8], key: str) -> Option<str> {
+    if present_field(raw, key) is .Some(cur) {
+        let kind = try { cur.kind()? } catch { std.json.Bad { .. } => return .Some("$key must be a string") }
+        if !(kind is .Str) { return .Some("$key must be a string") }
+    }
+    .None
+}
+
+/// `.Some(message)` when `key` is present and is not a boolean.
+pub fn bool_field_error(raw: [u8], key: str) -> Option<str> {
+    if present_field(raw, key) is .Some(cur) {
+        let kind = try { cur.kind()? } catch { std.json.Bad { .. } => return .Some("$key must be a boolean") }
+        if !(kind is .Bool) { return .Some("$key must be a boolean") }
+    }
+    .None
+}
+
+/// Read an integer field. Absent uses `fallback`. Wrong type, negative, or out of range fails.
+pub fn int_field(raw: [u8], key: str, fallback: u64, min: u64, max: u64) -> (u64, Option<str>) {
+    if present_field(raw, key) is .Some(cur) {
+        let kind = try { cur.kind()? } catch { std.json.Bad { .. } => return (fallback, .Some("$key must be an integer")) }
+        if !(kind is .Number) { return (fallback, .Some("$key must be an integer")) }
+        let parsed = try { cur.as_i64()? } catch { std.json.Bad { .. } => return (fallback, .Some("$key must be an integer")) }
+        if parsed < 0 { return (fallback, .Some("$key must be an integer from $min to $max")) }
+        let n = parsed.to_u64()
+        if n < min || n > max { return (fallback, .Some("$key must be an integer from $min to $max")) }
+        return (n, .None)
+    }
+    (fallback, .None)
 }

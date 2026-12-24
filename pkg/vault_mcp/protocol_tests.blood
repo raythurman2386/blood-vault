@@ -96,6 +96,29 @@ test "every tools/call response is one JSON line and locked lint stays hidden" {
     }
 }
 
+test "wrong tool argument types and ranges are tool errors" {
+    provide { std.sys.Host } {
+        let root = fixture_root()?
+        let handler = open_handler(root)?
+        let bad_mode = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"search_notes\",\"arguments\":{\"query\":\"orchard\",\"mode\":\"fuzzy\"}}}")
+        assert bad_mode.0 is .Some(body) && body.contains("isError\":true") && body.contains("mode must be text or title")
+        let bad_limit = handle_payload(bad_mode.1, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"search_notes\",\"arguments\":{\"query\":\"orchard\",\"limit\":\"3\"}}}")
+        assert bad_limit.0 is .Some(body) && body.contains("limit must be an integer")
+        let zero = handle_payload(bad_limit.1, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"list_notes\",\"arguments\":{\"limit\":0}}}")
+        assert zero.0 is .Some(body) && body.contains("limit must be an integer from 1 to 500")
+        let neg = handle_payload(zero.1, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"list_notes\",\"arguments\":{\"offset\":-1}}}")
+        assert neg.0 is .Some(body) && body.contains("offset must be an integer")
+        let flag = handle_payload(neg.1, "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"read_note\",\"arguments\":{\"note\":\"Home\",\"include_content\":\"yes\"}}}")
+        assert flag.0 is .Some(body) && body.contains("include_content must be a boolean")
+        let format = handle_payload(flag.1, "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"list_links\",\"arguments\":{\"format\":\"csv\"}}}")
+        assert format.0 is .Some(body) && body.contains("format must be muninn or json")
+        let arr = handle_payload(format.1, "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"vault_stats\",\"arguments\":[]}}")
+        assert arr.0 is .Some(body) && body.contains("arguments must be an object")
+        let ok = handle_payload(arr.1, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"search_notes\",\"arguments\":{\"query\":\"orchard\",\"limit\":2}}}")
+        assert ok.0 is .Some(body) && body.contains("Search Body.md") && !body.contains("isError\":true")
+    }
+}
+
 test "older protocol version is accepted" {
     provide { std.sys.Host } {
         let root = fixture_root()?
