@@ -222,6 +222,10 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
             std.sys.Stdio.eprintln("error: search needs a query")
             return 2
         }
+        if search_query_error(positional[0]) {
+            std.sys.Stdio.eprintln("error: query is required")
+            return 2
+        }
         let hits = vault_core.search_notes(index, positional[0])
         let out = ""
         let n: u64 = 0
@@ -452,6 +456,15 @@ priv fn parse_limit_flag(text: str) -> Option<u64> {
         std.Malformed { .. } => return .None,
     }
     if parsed == 0 { .None } else { .Some(parsed) }
+}
+
+pub fn search_query_error(query: str) -> bool {
+    query.len() == 0
+}
+
+test "empty search query is rejected" {
+    assert search_query_error("")
+    assert !search_query_error("orchard")
 }
 
 test "limit flag rejects non-integers and negatives" {
