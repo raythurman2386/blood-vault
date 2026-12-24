@@ -26,6 +26,24 @@ test "oversize line yields one parse error and keeps the next line" {
     assert third is .Eof
 }
 
+test "oversize line without a newline at eof is one parse error" {
+    let framer = stdin_framer()
+    let chunk = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < MAX_STDIN_LINE + 8 {
+        chunk.push_byte(120)
+        i += 1
+    }
+    framer_push(mut framer, chunk.view_of())
+    let waiting = framer_next(mut framer)
+    assert waiting is .NeedMore
+    framer_eof(mut framer)
+    let first = framer_next(mut framer)
+    assert first is .ParseError
+    let second = framer_next(mut framer)
+    assert second is .Eof
+}
+
 test "invalid utf-8 stays one line" {
     let framer = stdin_framer()
     let bad: Vec<u8> = [255, 254, 10]
