@@ -81,13 +81,24 @@ test "list_links matches muninn-vault-lint on the fixture vault" {
         let root = links_fixture_root()?
         let ours = list_links(root)?
         let theirs = muninn_vault_lint.list_links(root)?
-        assert ours.len() == theirs.len()
+        let scan = scan_vault(root)?
+        let locked: Map<str, bool> = Map.new<str, bool>()
+        for note in scan.notes {
+            if note.locked { locked.insert(note.rel.clone(), true) }
+        }
+        let visible: Vec<str> = []
+        for line in theirs {
+            let referrer = try { let at = line.find(" -> ")?; line[0..at].clone() } catch { std.NotFound { .. } => line.clone() }
+            if locked.lookup_str(referrer) is .None { visible.push(line.clone()) }
+        }
+        assert ours.len() == visible.len()
         let i: u64 = 0
         while i < ours.len() {
-            assert ours[i] == theirs[i]
+            assert ours[i] == visible[i]
             i += 1
         }
-        assert list_links_text(ours) == list_links_text(theirs)
+        assert list_links_text(ours) == list_links_text(visible)
+        assert !list_links_text(ours).contains("ZLOCKEDLINK")
     }
 }
 

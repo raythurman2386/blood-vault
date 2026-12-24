@@ -193,8 +193,8 @@ priv fn scan_line_tags(line: str, mut tags: Vec<str>, mut seen: Map<str, bool>) 
                 if !ch.0 { break }
                 end += ch.1
             }
-            let tag = line[start..end]
-            push_tag(mut tags, mut seen, tag.clone())
+            let tag = line[start..end].clone()
+            push_tag(mut tags, mut seen, tag)
             i = end
             before_ws = false
             continue
