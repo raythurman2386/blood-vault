@@ -20,6 +20,28 @@ test "editing a note between calls changes search results" {
     }
 }
 
+test "adding an attachment refreshes broken-link status" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vault-attach")?
+        defer { let _ = tmp.close_quiet() }
+        let root = tmp.path()
+        std.sys.write_text(tmp.join("Home.md")?, "# Home\n![[pic.png]]\n")?
+        let handler = load_handler(root)?
+        let step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_outlinks\",\"arguments\":{\"note\":\"Home\"}}}")
+        assert step.0 is .Some(body) && body.contains("missing")
+        handler = refresh_handler(step.1)?
+        std.sys.write_text(tmp.join("pic.png")?, "png")?
+        handler = refresh_handler(handler)?
+        step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"get_outlinks\",\"arguments\":{\"note\":\"Home\"}}}")
+        assert step.0 is .Some(body) && body.contains("attachment")
+        assert step.1.index.revision >= 2
+        std.sys.Fs.remove(tmp.join("pic.png")?)?
+        handler = refresh_handler(step.1)?
+        step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_outlinks\",\"arguments\":{\"note\":\"Home\"}}}")
+        assert step.0 is .Some(body) && body.contains("missing")
+    }
+}
+
 test "malformed JSON-RPC does not crash" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("vault-fuzz")?
