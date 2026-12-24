@@ -1,0 +1,58 @@
+//! One vault load: a single walk and a single read per note, shared by the index, list-links and lint.
+
+namespace vault_core
+
+/// In-memory vault state built from one scan.
+pub struct LoadedVault {
+    pub index: VaultIndex
+    pub links_text: str
+    pub lint_json: str
+    pub lint_json_no_fragments: str
+    pub stamps: Vec<FileStamp>
+}
+
+/// Walk `root` once, read each note once, parse each note once, and drop that parse before the next note.
+pub fn load_vault(root: str) -> LoadedVault needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bundle = scan_bundle(root, true)?
+    let notes = bundle.scan.notes
+    let resolver = build_index(notes)
+    let index_build = start_index_build(notes)
+    let lint_build = LintBuild { broken: [], fragments: [], total_links: 0, hidden: 0 }
+    let lines: Vec<str> = []
+    let i: u64 = 0
+    while i < notes.len() {
+        let source = if notes[i].locked && bundle.locked_raw.lookup_str(notes[i].rel) is .Some(body) { body } else { notes[i].source }
+        let parsed = compact_links(source)
+        index_build = apply_index_links(root, notes, bundle.scan.dirs, resolver, i, notes[i].source, parsed, move index_build)
+        lint_build = apply_lint_links(root, bundle.scan, bundle.locked_raw, resolver, i, source, parsed, move lint_build)
+        if !notes[i].locked {
+            for link in parsed {
+                let target = if link.target.len() == 0 {
+                    notes[i].rel.clone()
+                } else if resolve_with_index(notes, resolver, link.target) is .Some(id) {
+                    notes[id].rel.clone()
+                } else {
+                    "missing:${link.target}"
+                }
+                lines.push("${notes[i].rel} -> $target")
+            }
+        }
+        i += 1
+    }
+    lines.sort()
+    let unique: Vec<str> = []
+    for line in move lines {
+        if unique.len() == 0 || unique[unique.len() - 1] != line { unique.push(line) }
+    }
+    let links_text = list_links_text(unique)
+    let reports = finish_lint_build(bundle.scan, mut lint_build)
+    let stamps = snapshot_from_bundle(root, bundle.files, bundle.hashes)
+    let index = finish_index(move bundle.scan, move index_build)
+    LoadedVault {
+        index,
+        links_text,
+        lint_json: lint_json_compact(reports.0),
+        lint_json_no_fragments: lint_json_compact(reports.1),
+        stamps,
+    }
+}

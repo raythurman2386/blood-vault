@@ -80,7 +80,7 @@ pub fn call_tool(handler: McpHandler, name: str, params: [u8]) -> str {
 }
 
 priv fn stats_tool(index: vault_core.VaultIndex) -> str {
-    let s = vault_core.vault_stats(index)
+    let s = index.stats
     let structured = "{\"root_name\":${jstr(index.root)},\"notes\":${s.notes},\"links\":${s.links},\"resolved_links\":${s.resolved_links},\"broken_links\":${s.broken_links},\"attachments\":${s.attachments},\"tags\":${s.tags},\"orphans\":${s.orphans},\"skipped\":${s.skipped},\"locked\":${s.locked},\"revision\":${index.revision}}"
     tool_ok(structured, structured)
 }
@@ -94,16 +94,15 @@ priv fn list_notes_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
     let items: Vec<str> = []
     let i: u64 = 0
     while i < index.notes.len() {
-        let note = index.notes[i].clone()
-        let keep = folder.len() == 0 || note.rel == folder || note.rel.starts_with("$folder/")
+        let keep = folder.len() == 0 || index.notes[i].rel == folder || index.notes[i].rel.starts_with("$folder/")
         if keep && tag.len() > 0 {
             keep = false
-            for t in vault_core.tags_of(note) {
+            for t in vault_core.cached_tags(index, i) {
                 if std.text.lower(t) == want { keep = true }
             }
         }
         if keep {
-            let tags = vault_core.tags_of(note)
+            let tags = vault_core.cached_tags(index, i)
             let tagj = "["
             let k: u64 = 0
             while k < tags.len() {
@@ -112,7 +111,7 @@ priv fn list_notes_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
                 k += 1
             }
             tagj.push("]")
-            items.push("{\"rel\":${jstr(note.rel)},\"title\":${jstr(note.title)},\"tags\":$tagj,\"locked\":${note.locked},\"links_out\":${index.links[i].len()},\"backlinks_in\":${index.backlinks[i].len()}}")
+            items.push("{\"rel\":${jstr(index.notes[i].rel)},\"title\":${jstr(index.notes[i].title)},\"tags\":$tagj,\"locked\":${index.notes[i].locked},\"links_out\":${index.links[i].len()},\"backlinks_in\":${index.backlinks[i].len()}}")
         }
         i += 1
     }

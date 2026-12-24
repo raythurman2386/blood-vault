@@ -101,3 +101,97 @@ test "unknown orphan kind is rejected by the validator" {
     assert valid_orphan_kind("dead_end")
     assert !valid_orphan_kind("nope")
 }
+
+priv fn locked_link_total(root: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let scan = scan_vault(root)?
+    let n: u64 = 0
+    for note in scan.notes {
+        if !note.locked { continue }
+        let raw = try {
+            std.sys.Fs.read_text(std.path.join(root, note.rel))?
+        } catch {
+            std.sys.IoError { .. } => continue,
+            std.Malformed { .. } => continue,
+        }
+        n += wikilink.parse_links(raw).len()
+    }
+    n
+}
+
+priv fn assert_lint_parity(root: str, check_fragments: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let ours = lint_vault(root, check_fragments)?
+    let theirs = muninn_vault_lint.lint_vault(root, muninn_vault_lint.Options { check_fragments })?
+    let scan = scan_vault(root)?
+    let locked: Map<str, bool> = Map.new<str, bool>()
+    for note in scan.notes {
+        if note.locked { locked.insert(note.rel.clone(), true) }
+    }
+    let filtered = filter_locked_findings(theirs, locked)
+    let hidden = locked_link_total(root)?
+    let links = if filtered.links > hidden { filtered.links - hidden } else { 0 }
+    assert ours.notes == filtered.notes
+    assert ours.skipped == filtered.skipped
+    assert ours.links == links
+    assert lint_json_compact(ours) == lint_json_compact(muninn_vault_lint.Report {
+        notes: filtered.notes,
+        links,
+        broken_links: filtered.broken_links,
+        broken_fragments: filtered.broken_fragments,
+        duplicates: filtered.duplicates,
+        skipped: filtered.skipped,
+        ok: filtered.ok,
+    })
+}
+
+test "lint parity matches muninn-vault-lint on fixture, locked, and odd vaults" {
+    provide { std.sys.Host } {
+        let fixture = query_fixture_root()?
+        assert_lint_parity(fixture, true)?
+        assert_lint_parity(fixture, false)?
+
+        let locked = std.r#test.TempDir.with_prefix("vault-lint-locked")?
+        defer { let _ = locked.close_quiet() }
+        std.sys.write_text(locked.join("Home.md")?, "# Home\nsee [[Secret]] [[Missing]]\n")?
+        std.sys.write_text(locked.join("Secret.md")?, "MUNINN-NOTE-LOCK v2\n[[Home]]\n[[ZLOCKED]]\nLOCKEDBODYSECRET\n")?
+        assert_lint_parity(locked.path(), true)?
+        assert_lint_parity(locked.path(), false)?
+
+        let odd = std.r#test.TempDir.with_prefix("vault-lint-odd")?
+        defer { let _ = odd.close_quiet() }
+        std.sys.Fs.make_dir_all(odd.join(".hidden")?)?
+        std.sys.Fs.make_dir_all(odd.join("sub")?)?
+        std.sys.write_text(odd.join("Home.md")?, "# Home\n[[Visible]]\n")?
+        std.sys.write_text(odd.join("Visible.md")?, "# Visible\n")?
+        std.sys.write_text(std.path.join(odd.join(".hidden")?, "Secret.md"), "# Hidden\n")?
+        std.sys.write_text(odd.join(".dotfile.md")?, "# Dot\n")?
+        let bad: Vec<u8> = [255u8, 254u8]
+        std.sys.Fs.write(odd.join("Bad.md")?, bad)?
+        std.sys.write_text(std.path.join(odd.join("sub")?, "Deep.md"), "# Deep\n")?
+        // Blood 0.0.22 Fs.symlink fails ENOSYS on Windows. Linux and macOS still require the link.
+        if !windows_host() {
+            std.sys.Fs.symlink("Visible.md", odd.join("AliasLink.md")?)?
+        }
+        assert_lint_parity(odd.path(), true)?
+        assert_lint_parity(odd.path(), false)?
+    }
+}
+
+test "shared load matches list-links and lint and hides locked bodies" {
+    provide { std.sys.Host } {
+        let root = query_fixture_root()?
+        let loaded = load_vault(root)?
+        assert loaded.links_text == list_links_text(list_links(root)?)
+        assert loaded.lint_json == lint_json_compact(lint_vault(root, true)?)
+        assert loaded.lint_json_no_fragments == lint_json_compact(lint_vault(root, false)?)
+        assert loaded.index.stats.links == 27
+        assert !loaded.links_text.contains("ZLOCKEDLINK")
+        assert !loaded.lint_json.contains("ZLOCKEDLINK")
+        let i: u64 = 0
+        while i < loaded.index.notes.len() {
+            if loaded.index.notes[i].locked {
+                assert loaded.index.notes[i].source.len() == 0
+            }
+            i += 1
+        }
+    }
+}

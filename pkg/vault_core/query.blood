@@ -83,6 +83,11 @@ pub fn find_orphans(index: VaultIndex, kind: str) -> Vec<str> {
     out
 }
 
+/// Tags cached on the index, or computed from the note when the cache is empty.
+pub fn cached_tags(index: VaultIndex, id: u64) -> Vec<str> {
+    if id < index.tags.len() { index.tags[id].clone() } else { tags_of(index.notes[id]) }
+}
+
 /// Vault tags with counts, sorted by lowercase key.
 pub fn list_tags(index: VaultIndex) -> Vec<TagCount> {
     let keys: Vec<str> = []
@@ -90,7 +95,7 @@ pub fn list_tags(index: VaultIndex) -> Vec<TagCount> {
     let counts: Map<str, u64> = Map.new<str, u64>()
     let i: u64 = 0
     while i < index.notes.len() {
-        for tag in tags_of(index.notes[i]) {
+        for tag in cached_tags(index, i) {
             let key = std.text.lower(tag)
             if counts.lookup_str(key) is .Some(n) {
                 counts.insert(key.clone(), n + 1)
@@ -120,7 +125,7 @@ pub fn notes_by_tag(index: VaultIndex, tag: str, nested: bool) -> Vec<str> {
     let i: u64 = 0
     while i < index.notes.len() {
         let hit = false
-        for t in tags_of(index.notes[i]) {
+        for t in cached_tags(index, i) {
             let key = std.text.lower(t)
             if key == want || (nested && key.starts_with(prefix)) { hit = true }
         }
@@ -130,8 +135,13 @@ pub fn notes_by_tag(index: VaultIndex, tag: str, nested: bool) -> Vec<str> {
     out
 }
 
-/// Compute vault stats from an index.
+/// Vault stats from the in-memory index. Uses the counts cached at load.
 pub fn vault_stats(index: VaultIndex) -> Stats {
+    if index.stats_cached { index.stats } else { compute_vault_stats(index) }
+}
+
+/// Compute vault stats from an index.
+pub fn compute_vault_stats(index: VaultIndex) -> Stats {
     let links: u64 = 0
     let resolved: u64 = 0
     let broken: u64 = 0

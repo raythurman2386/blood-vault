@@ -44,8 +44,11 @@ vault lint fixtures/edge_cases
 ```
 
 `vault links` matches `muninn --list-links` except that a locked note contributes no outgoing
-lines. `vault lint` uses muninn-vault-lint, then drops findings whose referrer is a locked
-note and leaves links inside locked-note bodies out of the `links` total. Exit codes: 0 clean,
+lines. muninn-vault-lint's public API only lints a vault path, so it cannot reuse a scan that
+blood-vault already read. `vault lint` applies the same Muninn lint rules to that scan, then
+drops findings whose referrer is a locked note and leaves links inside locked-note bodies out
+of the `links` total. CI checks that those findings match muninn-vault-lint after the same
+locked-note filter. Exit codes: 0 clean,
 1 lint problems, 2 usage or read error. An unknown `vault orphans --kind` is a usage error.
 
 ## MCP server
@@ -55,7 +58,9 @@ vault-mcp --vault fixtures/edge_cases
 ```
 
 The server speaks newline-delimited JSON-RPC on stdio for protocol versions `2025-06-18` and
-`2025-11-25`. Every response is exactly one line of JSON. A stdin line over 1 MiB, or a line
+`2025-11-25`. A reload after a vault change walks the vault once and reads each note once,
+then builds the index, list-links and lint from that scan. `vault_stats` and `list_notes`
+answer from the in-memory index. Every response is exactly one line of JSON. A stdin line over 1 MiB, or a line
 that is not UTF-8, gets exactly one parse error (`-32700`, id `null`). The rest of an oversize
 line is discarded through the next newline, and the server keeps serving.
 Tools are read-only: `vault_stats`, `list_notes`, `search_notes`, `read_note`,

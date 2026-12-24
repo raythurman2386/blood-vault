@@ -20,18 +20,14 @@ pub fn supported_protocol(requested: str) -> str {
 }
 
 pub fn load_handler(root: str) -> McpHandler needs { std.sys.Fs } fails { std.sys.IoError } {
-    let index = vault_core.open_index(root)?
-    let links_text = vault_core.list_links_text(vault_core.list_links(root)?)
-    let lint_json = vault_core.lint_json_compact(vault_core.lint_vault(root, true)?)
-    let lint_json_no_fragments = vault_core.lint_json_compact(vault_core.lint_vault(root, false)?)
-    let stamps = vault_core.vault_snapshot(root)?
+    let loaded = vault_core.load_vault(root)?
     McpHandler {
         root: root.clone(),
-        index,
-        links_text,
-        lint_json,
-        lint_json_no_fragments,
-        stamps,
+        index: loaded.index,
+        links_text: loaded.links_text,
+        lint_json: loaded.lint_json,
+        lint_json_no_fragments: loaded.lint_json_no_fragments,
+        stamps: loaded.stamps,
         initialized: false,
     }
 }

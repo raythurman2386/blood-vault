@@ -66,6 +66,25 @@ test "same-size edit with restored mtime refreshes search" {
     }
 }
 
+test "vault_stats reflects a note added before the next call" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vault-stats-refresh")?
+        defer { let _ = tmp.close_quiet() }
+        let root = tmp.path()
+        std.sys.write_text(tmp.join("Home.md")?, "# Home\n")?
+        let handler = load_handler(root)?
+        let step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"vault_stats\",\"arguments\":{}}}")
+        assert step.0 is .Some(body) && body.contains("\"notes\":1")
+        handler = refresh_handler(step.1)?
+        std.sys.write_text(tmp.join("Added.md")?, "# Added\n")?
+        handler = refresh_handler(handler)?
+        step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"vault_stats\",\"arguments\":{}}}")
+        assert step.0 is .Some(body) && body.contains("\"notes\":2")
+        assert step.1.index.stats_cached
+        assert vault_core.vault_stats(step.1.index).notes == 2
+    }
+}
+
 test "malformed JSON-RPC does not crash" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("vault-fuzz")?
