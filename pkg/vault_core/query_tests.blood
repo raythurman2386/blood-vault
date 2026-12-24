@@ -29,7 +29,7 @@ test "locked notes contribute no tags" {
 }
 
 test "search ranks title hits before body hits" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, LintCache.Memory } {
         let root = query_fixture_root()?
         let idx = open_index(root)?
         let title_hits = search_notes(idx, "Search Title")
@@ -49,7 +49,7 @@ test "search ranks title hits before body hits" {
 }
 
 test "orphans classify isolated, no_backlinks, and dead_end" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, LintCache.Memory } {
         let root = query_fixture_root()?
         let idx = open_index(root)?
         let isolated = find_orphans(idx, "isolated")
@@ -64,7 +64,7 @@ test "orphans classify isolated, no_backlinks, and dead_end" {
 }
 
 test "lint adapter matches muninn-vault-lint JSON" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, LintCache.Memory } {
         let root = query_fixture_root()?
         let ours = lint_vault(root, true)?
         let theirs = muninn_vault_lint.lint_vault(root, muninn_vault_lint.Options {})?
@@ -77,7 +77,7 @@ test "lint adapter matches muninn-vault-lint JSON" {
 }
 
 test "lint and stats link totals ignore locked note bodies" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, LintCache.Memory } {
         let root = query_fixture_root()?
         let ours = lint_vault(root, true)?
         let theirs = muninn_vault_lint.lint_vault(root, muninn_vault_lint.Options {})?
@@ -92,6 +92,17 @@ test "lint and stats link totals ignore locked note bodies" {
         assert theirs.broken_links.len() == 5
         assert ours.broken_fragments.len() == 0
         assert lint_text(ours).contains("ZLOCKEDLINK") == false
+    }
+}
+
+test "unchanged vault reuses the cached lint report" {
+    provide { std.sys.Host, LintCache.Memory } {
+        let root = query_fixture_root()?
+        let before = lint_cache_hits()
+        let first = lint_vault(root, true)?
+        let second = lint_vault(root, true)?
+        assert first.links == second.links
+        assert lint_cache_hits() == before + 1
     }
 }
 

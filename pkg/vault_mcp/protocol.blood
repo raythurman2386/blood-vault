@@ -19,7 +19,7 @@ pub fn supported_protocol(requested: str) -> str {
     if requested == PROTOCOL_PREV || requested == PROTOCOL_LATEST { requested.clone() } else { PROTOCOL_LATEST.clone() }
 }
 
-pub fn load_handler(root: str) -> McpHandler needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn load_handler(root: str) -> McpHandler needs { std.sys.Fs, vault_core.LintCache } fails { std.sys.IoError } {
     let index = vault_core.open_index(root)?
     let links_text = vault_core.list_links_text(vault_core.list_links(root)?)
     let lint_json = vault_core.lint_json_compact(vault_core.lint_vault(root, true)?)
@@ -37,7 +37,7 @@ pub fn load_handler(root: str) -> McpHandler needs { std.sys.Fs } fails { std.sy
 }
 
 /// Rebuild the in-memory index when note stats changed. Never writes the vault.
-pub fn refresh_handler(move handler: McpHandler) -> McpHandler needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn refresh_handler(move handler: McpHandler) -> McpHandler needs { std.sys.Fs, vault_core.LintCache } fails { std.sys.IoError } {
     let next = vault_core.vault_fingerprint(handler.root)?
     if next == handler.fingerprint { return handler }
     let rev = handler.index.revision + 1

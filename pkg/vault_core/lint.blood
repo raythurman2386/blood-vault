@@ -58,8 +58,7 @@ priv fn locked_body_link_count(root: str) -> u64 needs { std.sys.Fs } fails { st
     n
 }
 
-/// Lint a vault with muninn-vault-lint, then hide locked-note findings and link counts.
-pub fn lint_vault(root: str, check_fragments: bool) -> muninn_vault_lint.Report needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn lint_vault_uncached(root: str, check_fragments: bool) -> muninn_vault_lint.Report needs { std.sys.Fs } fails { std.sys.IoError } {
     let report = muninn_vault_lint.lint_vault(root, muninn_vault_lint.Options { check_fragments })?
     let filtered = filter_locked_findings(report, locked_paths(root)?)
     let hidden = locked_body_link_count(root)?
@@ -73,6 +72,15 @@ pub fn lint_vault(root: str, check_fragments: bool) -> muninn_vault_lint.Report 
         skipped: filtered.skipped,
         ok: filtered.ok,
     }
+}
+
+/// Lint a vault, reusing the previous report when the fingerprint is unchanged.
+pub fn lint_vault(root: str, check_fragments: bool) -> muninn_vault_lint.Report needs { std.sys.Fs, LintCache } fails { std.sys.IoError } {
+    let fingerprint = vault_fingerprint(root)?
+    if LintCache.lookup(root, fingerprint, check_fragments) is .Some(cached) { return cached }
+    let report = lint_vault_uncached(root, check_fragments)?
+    LintCache.remember(root, fingerprint, check_fragments, report)
+    report
 }
 
 /// Pretty JSON for a lint report.
