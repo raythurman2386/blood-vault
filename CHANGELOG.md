@@ -11,3 +11,4 @@
 - M7: docs and MCP client smoke test
 - Follow-ups: one parse error for oversize or invalid UTF-8 stdin, lint link totals omit locked bodies, refresh fingerprint includes ctime and inode, verify skill, macOS and Windows CI
 - Follow-ups 2: EOF parse errors, temp-vault verify hash, lint cache, chmod-stable refresh, Windows stat limitation
+- Shared scan: MCP reload walks and reads each note once for the index, list-links and lint; `vault_stats` and `list_notes` answer from the in-memory index

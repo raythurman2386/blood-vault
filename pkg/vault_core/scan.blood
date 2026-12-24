@@ -96,11 +96,27 @@ pub fn is_locked_source(source: str) -> bool {
     digits > 0
 }
 
-priv fn read_note_text(path: str) -> Option<str> needs { std.sys.Fs } {
+priv struct NoteBytes {
+    bytes: Vec<u8>
+    text: str
+}
+
+/// One walk and one read per note. `raw` and `bytes` stay parallel to `scan.notes`.
+/// `raw` still holds locked bodies for lint; the public scan clears those sources.
+priv struct ScanBundle {
+    scan: Scan
+    raw: Vec<str>
+    bytes: Vec<Vec<u8>>
+    files: Vec<WalkFile>
+}
+
+priv fn read_note_bytes(path: str) -> Option<NoteBytes> needs { std.sys.Fs } {
     try {
         let st = std.sys.Fs.stat(path)?
         if st.len > MAX_NOTE_BYTES { return .None }
-        .Some(std.sys.Fs.read_text(path)?)
+        let bytes = std.sys.Fs.read(path)?
+        let text = std.text.from_utf8_slice(bytes.view_of())?
+        .Some(NoteBytes { bytes, text })
     } catch {
         std.sys.IoError { .. } => .None,
         std.Malformed { .. } => .None,
@@ -113,6 +129,106 @@ priv fn sort_notes(mut notes: Vec<NoteRec>) {
 
 priv fn sort_strs(mut items: Vec<str>) {
     items.sort_by(|a: str, b: str| -> std.Ordering { cmp_ci(a, b) })
+}
+
+priv fn sort_raw_with_notes(notes: Vec<NoteRec>, raw: Vec<str>, bytes: Vec<Vec<u8>>, keep_bytes: bool) -> (Vec<NoteRec>, Vec<str>, Vec<Vec<u8>>) {
+    let order: Vec<u64> = []
+    let i: u64 = 0
+    while i < notes.len() {
+        order.push(i)
+        i += 1
+    }
+    order.sort_by(|a: u64, b: u64| -> std.Ordering { cmp_ci(notes[a].rel, notes[b].rel) })
+    let sorted_notes: Vec<NoteRec> = []
+    let sorted_raw: Vec<str> = []
+    let sorted_bytes: Vec<Vec<u8>> = []
+    for at in order {
+        sorted_notes.push(notes[at].clone())
+        sorted_raw.push(raw[at].clone())
+        if keep_bytes { sorted_bytes.push(bytes[at].clone()) }
+    }
+    (sorted_notes, sorted_raw, sorted_bytes)
+}
+
+/// Walk `root` once and read every visible Markdown note once. Never writes.
+priv fn scan_bundle(root: str, keep_bytes: bool) -> ScanBundle needs { std.sys.Fs } fails { std.sys.IoError } {
+    let walked = walk_vault(root)?
+    let notes: Vec<NoteRec> = []
+    let raw: Vec<str> = []
+    let bytes: Vec<Vec<u8>> = []
+    let skipped = walked.empty_stems
+    let attachments: Vec<str> = []
+    for file in walked.files {
+        if !file.note {
+            attachments.push(file.rel.clone())
+            continue
+        }
+        let title = stem_of(file.name)
+        if read_note_bytes(file.path) is .Some(got) {
+            let locked = is_locked_source(got.text)
+            let source = if locked { "" } else { got.text.clone() }
+            let meta = try {
+                std.sys.Fs.stat(file.path)?
+            } catch {
+                std.sys.IoError { .. } => {
+                    skipped += 1
+                    continue
+                },
+            }
+            let stem = if file.rel.len() >= 3 { file.rel[0..file.rel.len() - 3].clone() } else { file.rel.clone() }
+            notes.push(NoteRec {
+                rel: file.rel.clone(),
+                title: title.clone(),
+                stem,
+                locked,
+                source,
+                size: meta.len,
+                mtime_ns: meta.modified.ns,
+                ctime_ns: meta.changed.ns,
+                inode: meta.inode,
+                inode_hi: meta.inode_hi,
+            })
+            raw.push(got.text.clone())
+            if keep_bytes { bytes.push(got.bytes) }
+        } else {
+            skipped += 1
+        }
+    }
+    let sorted = sort_raw_with_notes(notes, raw, bytes, keep_bytes)
+    sort_strs(mut attachments)
+    ScanBundle {
+        scan: Scan {
+            root: root.clone(),
+            notes: sorted.0,
+            skipped,
+            dirs: walked.dirs,
+            attachments,
+        },
+        raw: sorted.1,
+        bytes: sorted.2,
+        files: walked.files,
+    }
+}
+
+priv fn hashes_from_bundle(bundle: ScanBundle) -> Map<str, str> {
+    let hashes: Map<str, str> = Map.new<str, str>()
+    let i: u64 = 0
+    while i < bundle.scan.notes.len() && i < bundle.bytes.len() {
+        hashes.insert(bundle.scan.notes[i].rel.clone(), sha256_hex(bundle.bytes[i].view_of()))
+        i += 1
+    }
+    hashes
+}
+
+priv fn read_note_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.stat(path)?
+        if st.len > MAX_NOTE_BYTES { return .None }
+        .Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
 }
 
 /// Walk `root` and read every visible Markdown note. Never writes.

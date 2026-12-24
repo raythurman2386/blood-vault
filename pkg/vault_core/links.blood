@@ -52,6 +52,8 @@ pub struct VaultIndex {
     pub dirs: Vec<str>
     pub skipped: u64
     pub revision: u64
+    pub tags: Vec<Vec<str>>
+    pub stats: Stats
 }
 
 priv struct Indexed {
@@ -257,7 +259,31 @@ priv fn sort_unique_strs(items: Vec<str>) -> Vec<str> {
 /// Build the vault index: scan, parse unlocked bodies, resolve links.
 pub fn open_index(root: str) -> VaultIndex needs { std.sys.Fs } fails { std.sys.IoError } {
     let scan = scan_vault(root)?
-    let notes = scan.notes
+    index_from_scan(scan)
+}
+
+/// Parse wikilinks once per note. Locked notes use the raw envelope so lint can see those links.
+priv fn parse_scan_links(scan: Scan, raw: Vec<str>) -> Vec<Vec<wikilink.WikiLink>> {
+    let parsed: Vec<Vec<wikilink.WikiLink>> = []
+    let i: u64 = 0
+    while i < scan.notes.len() {
+        let source = if i < raw.len() { raw[i] } else { scan.notes[i].source }
+        parsed.push(wikilink.parse_links(source))
+        i += 1
+    }
+    parsed
+}
+
+/// Build the vault index from a scan that already read every note.
+pub fn index_from_scan(scan: Scan) -> VaultIndex needs { std.sys.Fs } {
+    let parsed = parse_scan_links(scan, [])
+    index_from_parsed(scan, parsed)
+}
+
+/// Build the vault index from a scan and links parsed once.
+pub fn index_from_parsed(scan: Scan, parsed_notes: Vec<Vec<wikilink.WikiLink>>) -> VaultIndex needs { std.sys.Fs } {
+    let root = scan.root.clone()
+    let notes = scan.notes.clone()
     let index = build_index(notes)
     let outs: Vec<Vec<LinkRec>> = []
     let links: Vec<Vec<str>> = []
@@ -278,8 +304,8 @@ pub fn open_index(root: str) -> VaultIndex needs { std.sys.Fs } fails { std.sys.
             i += 1
             continue
         }
-        let source = notes[i].source.clone()
-        let parsed = wikilink.parse_links(source)
+        let source = notes[i].source
+        let parsed = parsed_notes[i]
         for link in parsed {
             let embed = is_embed(source, link.start)
             let line = line_of(source, link.start)
@@ -341,7 +367,7 @@ pub fn open_index(root: str) -> VaultIndex needs { std.sys.Fs } fails { std.sys.
         backlinks[i] = sort_unique_strs(backlinks[i])
         i += 1
     }
-    VaultIndex {
+    let built = VaultIndex {
         root: root.clone(),
         notes,
         outs,
@@ -349,17 +375,52 @@ pub fn open_index(root: str) -> VaultIndex needs { std.sys.Fs } fails { std.sys.
         backlinks,
         backlink_recs,
         broken: sort_unique_strs(broken),
-        attachments: scan.attachments,
-        dirs: scan.dirs,
+        attachments: scan.attachments.clone(),
+        dirs: scan.dirs.clone(),
         skipped: scan.skipped,
         revision: 1,
+        tags: [],
+        stats: Stats {
+            notes: 0,
+            links: 0,
+            resolved_links: 0,
+            broken_links: 0,
+            attachments: 0,
+            tags: 0,
+            orphans: 0,
+            skipped: 0,
+            locked: 0,
+        },
     }
+    fill_index_cache(mut built)
+    built
+}
+
+priv fn fill_index_cache(mut index: VaultIndex) {
+    let tags: Vec<Vec<str>> = []
+    let i: u64 = 0
+    while i < index.notes.len() {
+        tags.push(tags_of(index.notes[i]))
+        i += 1
+    }
+    index.tags = tags
+    index.stats = compute_vault_stats(index)
 }
 
 /// Sorted, deduplicated `referrer -> target` lines matching muninn-vault-lint `list_links`.
 /// Locked note bodies contribute no lines.
 pub fn list_links(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let scan = scan_vault(root)?
+    list_links_from_scan(scan)
+}
+
+/// list-links lines from a scan that already read every note. Locked bodies stay hidden.
+pub fn list_links_from_scan(scan: Scan) -> Vec<str> {
+    list_links_from_parsed(scan, parse_scan_links(scan, []))
+}
+
+/// list-links lines from links parsed once. Locked note bodies contribute no lines.
+pub fn list_links_from_parsed(scan: Scan, parsed_notes: Vec<Vec<wikilink.WikiLink>>) -> Vec<str> {
     let notes = scan.notes
     let index = build_index(notes)
     let lines: Vec<str> = []
@@ -369,7 +430,7 @@ pub fn list_links(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.Io
             i += 1
             continue
         }
-        let parsed = wikilink.parse_links(notes[i].source)
+        let parsed = parsed_notes[i]
         for link in parsed {
             let target = if link.target.len() == 0 {
                 notes[i].rel.clone()

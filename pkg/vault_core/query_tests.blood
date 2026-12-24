@@ -101,3 +101,23 @@ test "unknown orphan kind is rejected by the validator" {
     assert valid_orphan_kind("dead_end")
     assert !valid_orphan_kind("nope")
 }
+
+test "shared load matches list-links and lint and hides locked bodies" {
+    provide { std.sys.Host } {
+        let root = query_fixture_root()?
+        let loaded = load_vault(root)?
+        assert loaded.links_text == list_links_text(list_links(root)?)
+        assert loaded.lint_json == lint_json_compact(lint_vault(root, true)?)
+        assert loaded.lint_json_no_fragments == lint_json_compact(lint_vault(root, false)?)
+        assert loaded.index.stats.links == 27
+        assert !loaded.links_text.contains("ZLOCKEDLINK")
+        assert !loaded.lint_json.contains("ZLOCKEDLINK")
+        let i: u64 = 0
+        while i < loaded.index.notes.len() {
+            if loaded.index.notes[i].locked {
+                assert loaded.index.notes[i].source.len() == 0
+            }
+            i += 1
+        }
+    }
+}

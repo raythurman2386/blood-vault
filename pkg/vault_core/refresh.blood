@@ -19,6 +19,11 @@ pub struct FileStamp {
     pub content_hash: str
 }
 
+/// SHA-256 hex digest of file bytes, matching the refresh content hash.
+pub fn sha256_hex(bytes: [u8]) -> str {
+    hex_digest(std.crypto.sha256(bytes))
+}
+
 priv fn hex_digest(bytes: [u8; 32]) -> str {
     let digits = "0123456789abcdef"
     let out = ""
@@ -35,7 +40,7 @@ priv fn hex_digest(bytes: [u8; 32]) -> str {
 priv fn file_hash(path: str) -> str needs { std.sys.Fs } {
     try {
         let bytes = std.sys.Fs.read(path)?
-        hex_digest(std.crypto.sha256(bytes.view_of()))
+        sha256_hex(bytes.view_of())
     } catch {
         std.sys.IoError { .. } => "unreadable",
     }
@@ -107,9 +112,36 @@ pub fn vault_stamps(root: str) -> Vec<FileStamp> needs { std.sys.Fs } fails { st
 /// Snapshot used after a load: stats plus a content hash of each readable file.
 pub fn vault_snapshot(root: str) -> Vec<FileStamp> needs { std.sys.Fs } fails { std.sys.IoError } {
     let stamps = vault_stamps(root)?
+    snapshot_hashes(root, stamps, Map.new<str, str>())
+}
+
+/// Stamp the files from a walk already done, hashing notes from bytes already read.
+priv fn snapshot_from_bundle(root: str, files: Vec<WalkFile>, hashes: Map<str, str>) -> Vec<FileStamp> needs { std.sys.Fs } {
+    let stamps: Vec<FileStamp> = []
+    for file in files {
+        stamps.push(stamp_of(file.rel, file.note, file.path))
+    }
+    snapshot_hashes(root, stamps, hashes)
+}
+
+priv fn snapshot_hashes(root: str, stamps: Vec<FileStamp>, hashes: Map<str, str>) -> Vec<FileStamp> needs { std.sys.Fs } {
     let out: Vec<FileStamp> = []
     for stamp in stamps {
-        out.push(fill_hash(stamp.clone(), root))
+        if hashes.lookup_str(stamp.rel) is .Some(digest) {
+            out.push(FileStamp {
+                rel: stamp.rel.clone(),
+                note: stamp.note,
+                readable: stamp.readable,
+                size: stamp.size,
+                mtime_ns: stamp.mtime_ns,
+                ctime_ns: stamp.ctime_ns,
+                inode: stamp.inode,
+                inode_hi: stamp.inode_hi,
+                content_hash: digest.clone(),
+            })
+        } else {
+            out.push(fill_hash(stamp.clone(), root))
+        }
     }
     out
 }
