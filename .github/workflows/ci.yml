@@ -39,8 +39,14 @@ jobs:
       - name: Put LLVM on PATH (Windows)
         if: runner.os == 'Windows'
         run: |
-          echo "/c/Program Files/LLVM/bin" >> "$GITHUB_PATH"
-          echo "/c/Program Files (x86)/LLVM/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          for dir in "/c/Program Files/LLVM/bin" "/c/Program Files (x86)/LLVM/bin"; do
+            if [ -d "$dir" ]; then
+              cygpath -w "$dir" >> "$GITHUB_PATH"
+            fi
+          done
+          command -v clang || true
+          command -v lld-link || true
 
       - name: Install pinned Blood 0.0.22
         run: |
@@ -79,10 +85,13 @@ jobs:
           print("sha256 ok", name)
           PY
           if [ "${{ runner.os }}" = "Windows" ]; then
-            python3 -c "import zipfile; zipfile.ZipFile('${asset}').extractall(r'''$dest''')"
-            echo "$dest/bin" >> "$GITHUB_PATH"
+            windest="$(cygpath -w "$dest")"
+            python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$asset" "$windest"
+            test -f "$dest/bin/blood.exe"
+            cygpath -w "$dest/bin" >> "$GITHUB_PATH"
           else
             tar -xzf "$asset" -C "$dest"
+            test -x "$dest/blood"
             echo "$dest" >> "$GITHUB_PATH"
           fi
 
@@ -122,22 +131,23 @@ jobs:
           "$vault" --version
           "$vault" --help >/dev/null
           "$mcp" --version
-          "$vault" scan fixtures/edge_cases | tee /tmp/scan.txt
-          grep -q "notes: 19" /tmp/scan.txt
-          grep -q "Locked.md \[locked\]" /tmp/scan.txt
+          out="${RUNNER_TEMP:-/tmp}"
+          "$vault" scan fixtures/edge_cases | tee "$out/scan.txt"
+          grep -q "notes: 19" "$out/scan.txt"
+          grep -q "Locked.md \[locked\]" "$out/scan.txt"
           "$vault" links fixtures/edge_cases >/dev/null
           "$vault" tags fixtures/edge_cases >/dev/null
           "$vault" search fixtures/edge_cases orchard >/dev/null
           "$vault" orphans fixtures/edge_cases >/dev/null
           set +e
-          "$vault" lint fixtures/edge_cases | tee /tmp/lint.txt
+          "$vault" lint fixtures/edge_cases | tee "$out/lint.txt"
           lint_status=${PIPESTATUS[0]}
           set -e
           test "$lint_status" -eq 1
-          grep -q "links: 27" /tmp/lint.txt
-          if grep -q ZLOCKEDLINK /tmp/lint.txt; then exit 1; fi
-          "$vault" stats fixtures/edge_cases | tee /tmp/stats.txt
-          grep -q "links: 27" /tmp/stats.txt
+          grep -q "links: 27" "$out/lint.txt"
+          if grep -q ZLOCKEDLINK "$out/lint.txt"; then exit 1; fi
+          "$vault" stats fixtures/edge_cases | tee "$out/stats.txt"
+          grep -q "links: 27" "$out/stats.txt"
 
       - name: MCP smoke
         run: |
