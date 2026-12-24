@@ -19,6 +19,17 @@ test "note_tags matches Muninn frontmatter and body cases" {
     assert note_tags("`#code` #real\n```\n#fenced\n```\n") == ["real"]
 }
 
+test "issue and range refs follow Muninn tag characters" {
+    // Muninn keeps `-` and `/` inside a tag, and rejects a tag that is only digits.
+    // An en dash or ellipsis is not a tag character, so `#10–#12` and `#43…` are not tags.
+    assert note_tags("#1-#6 were merged\n") == ["1-"]
+    assert note_tags("#1-2\n") == ["1-2"]
+    assert note_tags("#10–#12\n") == []
+    assert note_tags("#1/#4\n") == ["1/"]
+    assert note_tags("#43…\n") == []
+    assert note_tags("#café #ui/menu\n") == ["café", "ui/menu"]
+}
+
 test "locked notes contribute no tags" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/t")?
