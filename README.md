@@ -93,10 +93,11 @@ Refresh fingerprints each visible note and attachment by path, size, mtime, inod
 content hash. A chmod that leaves the file readable does not refresh. A same-size edit with
 the mtime restored, and an atomic replace, do refresh.
 
-Blood `0.0.22` on Windows can report a file ID that stays the same across a rewrite. Refresh
-does not rely on ctime or file ID. The content hash still notices a same-size edit when the
-mtime is restored. The Windows CI test asserts that the file ID stays unchanged across that
-edit and that the fingerprint still changes.
+Blood `0.0.22` on Windows is documented as falling back to size and mtime when ctime and file
+IDs do not distinguish a rewrite. Refresh does not rely on those fields. The content hash
+still notices a same-size in-place edit when the mtime is restored. The Windows CI test
+overwrites a note in place, restores its mtime, and asserts that ctime and file ID stayed
+unchanged while the fingerprint still changed.
 
 ## CI platforms
 
