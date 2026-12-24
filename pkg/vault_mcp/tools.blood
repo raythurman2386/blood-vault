@@ -177,6 +177,34 @@ priv fn join_comma(items: Vec<str>) -> str {
     out
 }
 
+priv fn note_aliases(note: vault_core.NoteRec) -> Vec<str> {
+    let front = vault_core.note_frontmatter(note)
+    if front.list("aliases") is .Some(items) { return items }
+    if front.text("aliases") is .Some(text) { return [text] }
+    []
+}
+
+priv fn section_text(source: str, section: str) -> Option<str> {
+    let trimmed = section.trim()
+    if trimmed.len() == 0 { return .None }
+    let start: Option<u64> = if trimmed.byte(0) == 94 {
+        wikilink.block_offset(source, trimmed)
+    } else {
+        wikilink.heading_offset(source, trimmed)
+    }
+    if start is .None { return .None }
+    let from = if start is .Some(at) { at } else { return .None }
+    let heads = wikilink.headings(source)
+    let end = source.len()
+    for head in heads {
+        if head.0 > from {
+            end = head.0
+            break
+        }
+    }
+    .Some(source[from..end].clone())
+}
+
 priv fn read_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
     let note = field_str(args, "note") ?? ""
     if unsafe_note_arg(note) { return tool_error("note path is not inside the vault") }
@@ -196,7 +224,15 @@ priv fn read_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
             structured.push(jstr(tags[k]))
             k += 1
         }
-        structured.push("],\"aliases\":[],\"headings\":[")
+        structured.push("],\"aliases\":[")
+        let aliases = note_aliases(rec)
+        k = 0
+        while k < aliases.len() {
+            if k > 0 { structured.push(",") }
+            structured.push(jstr(aliases[k]))
+            k += 1
+        }
+        structured.push("],\"headings\":[")
         let heads = wikilink.headings(rec.source)
         k = 0
         while k < heads.len() {
@@ -206,6 +242,13 @@ priv fn read_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
         }
         structured.push("]")
         let content = rec.source.clone()
+        if field_str(args, "section") is .Some(section) {
+            if section_text(rec.source, section) is .Some(part) {
+                content = part
+            } else {
+                return tool_error("section not found")
+            }
+        }
         let truncated = false
         if content.len() > MAX_NOTE_BYTES {
             content = content[0..MAX_NOTE_BYTES].clone()
@@ -329,8 +372,11 @@ priv fn links_tool(handler: McpHandler, args: [u8]) -> str {
 
 priv fn orphans_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
     let kind = field_str(args, "kind") ?? "isolated"
+    if !vault_core.valid_orphan_kind(kind) { return tool_error("unknown orphans kind") }
     let notes = vault_core.find_orphans(index, kind)
-    let structured = page_array("notes", notes, field_u64(args, "offset", 0), page_limit(args))
+    let quoted: Vec<str> = []
+    for rel in notes { quoted.push(jstr(rel)) }
+    let structured = page_array("notes", quoted, field_u64(args, "offset", 0), page_limit(args))
     tool_ok(structured, structured)
 }
 
@@ -361,5 +407,6 @@ priv fn tagged_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
 priv fn lint_tool(handler: McpHandler, args: [u8]) -> str {
     let fragments = field_bool(args, "check_fragments", true)
     let structured = if fragments { handler.lint_json.trim().clone() } else { handler.lint_json_no_fragments.trim().clone() }
+    if structured.contains("\n") { return tool_error("lint report was not compact JSON") }
     tool_ok(structured, structured)
 }

@@ -52,6 +52,50 @@ test "initialize tools/list search backlinks and locked read" {
     }
 }
 
+priv fn one_line_json(body: str) -> bool {
+    if body.contains("\n") { return false }
+    try {
+        let _ = std.json.decode<std.json.Value>(body)?
+        true
+    } catch {
+        std.json.Bad { .. } => false,
+    }
+}
+
+test "every tools/call response is one JSON line and locked lint stays hidden" {
+    provide { std.sys.Host } {
+        let root = fixture_root()?
+        let handler = open_handler(root)?
+        let calls = [
+            "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"vault_stats\",\"arguments\":{}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"list_notes\",\"arguments\":{}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"search_notes\",\"arguments\":{\"query\":\"orchard\"}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/call\",\"params\":{\"name\":\"read_note\",\"arguments\":{\"note\":\"Target\",\"section\":\"Part\"}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"tools/call\",\"params\":{\"name\":\"get_frontmatter\",\"arguments\":{\"note\":\"Target\"}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"tools/call\",\"params\":{\"name\":\"resolve_link\",\"arguments\":{\"target\":\"Target\"}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":16,\"method\":\"tools/call\",\"params\":{\"name\":\"get_outlinks\",\"arguments\":{\"note\":\"Home\"}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":17,\"method\":\"tools/call\",\"params\":{\"name\":\"get_backlinks\",\"arguments\":{\"note\":\"Home\"}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":18,\"method\":\"tools/call\",\"params\":{\"name\":\"list_links\",\"arguments\":{}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":19,\"method\":\"tools/call\",\"params\":{\"name\":\"find_orphans\",\"arguments\":{}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":20,\"method\":\"tools/call\",\"params\":{\"name\":\"list_tags\",\"arguments\":{}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"tools/call\",\"params\":{\"name\":\"notes_by_tag\",\"arguments\":{\"tag\":\"work\"}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":22,\"method\":\"tools/call\",\"params\":{\"name\":\"lint_vault\",\"arguments\":{}}}",
+        ]
+        for call in calls {
+            let step = handle_payload(handler, call)
+            handler = step.1
+            assert step.0 is .Some(body) && one_line_json(body)
+            assert step.0 is .Some(body) && !body.contains("-32603")
+        }
+        let lint = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":23,\"method\":\"tools/call\",\"params\":{\"name\":\"lint_vault\",\"arguments\":{}}}")
+        assert lint.0 is .Some(body) && !body.contains("ZLOCKEDLINK")
+        let orphans = handle_payload(lint.1, "{\"jsonrpc\":\"2.0\",\"id\":24,\"method\":\"tools/call\",\"params\":{\"name\":\"find_orphans\",\"arguments\":{}}}")
+        assert orphans.0 is .Some(body) && body.contains("Isolated.md")
+        let alias = handle_payload(orphans.1, "{\"jsonrpc\":\"2.0\",\"id\":25,\"method\":\"tools/call\",\"params\":{\"name\":\"read_note\",\"arguments\":{\"note\":\"Target\"}}}")
+        assert alias.0 is .Some(body) && body.contains("shown")
+    }
+}
+
 test "older protocol version is accepted" {
     provide { std.sys.Host } {
         let root = fixture_root()?
