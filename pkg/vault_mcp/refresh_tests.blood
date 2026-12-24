@@ -1,0 +1,41 @@
+//! Refresh and malformed JSON-RPC hardening.
+
+namespace vault_mcp
+
+test "editing a note between calls changes search results" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vault-refresh")?
+        defer { let _ = tmp.close_quiet() }
+        let root = tmp.path()
+        std.sys.write_text(tmp.join("Home.md")?, "# Home\nquiet\n")?
+        let handler = load_handler(root)?
+        let step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"search_notes\",\"arguments\":{\"query\":\"orchard\"}}}")
+        assert step.0 is .Some(body) && !body.contains("Home.md")
+        handler = refresh_handler(step.1)?
+        std.sys.write_text(tmp.join("Home.md")?, "# Home\nthe orchard is quiet\n")?
+        handler = refresh_handler(handler)?
+        step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"search_notes\",\"arguments\":{\"query\":\"orchard\"}}}")
+        assert step.0 is .Some(body) && body.contains("Home.md")
+        assert step.1.index.revision >= 2
+    }
+}
+
+test "malformed JSON-RPC does not crash" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vault-fuzz")?
+        defer { let _ = tmp.close_quiet() }
+        std.sys.write_text(tmp.join("Home.md")?, "# Home\n")?
+        let handler = load_handler(tmp.path())?
+        let samples = ["", "{", "[]", "null", "{\"jsonrpc\":\"1.0\",\"id\":1,\"method\":\"ping\"}", "{\"id\":1}", "not json", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"nope\"}"]
+        for sample in samples {
+            let step = handle_payload(handler, sample)
+            handler = step.1
+            if sample.len() == 0 {
+                continue
+            }
+            if step.0 is .Some(body) {
+                assert body.contains("jsonrpc")
+            }
+        }
+    }
+}

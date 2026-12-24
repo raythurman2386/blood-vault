@@ -11,6 +11,7 @@ pub struct McpHandler {
     pub links_text: str
     pub lint_json: str
     pub lint_json_no_fragments: str
+    pub fingerprint: str
     pub initialized: bool
 }
 
@@ -23,14 +24,28 @@ pub fn load_handler(root: str) -> McpHandler needs { std.sys.Fs } fails { std.sy
     let links_text = vault_core.list_links_text(vault_core.list_links(root)?)
     let lint_json = vault_core.lint_json(vault_core.lint_vault(root, true)?)
     let lint_json_no_fragments = vault_core.lint_json(vault_core.lint_vault(root, false)?)
+    let fingerprint = vault_core.vault_fingerprint(root)?
     McpHandler {
         root: root.clone(),
         index,
         links_text,
         lint_json,
         lint_json_no_fragments,
+        fingerprint,
         initialized: false,
     }
+}
+
+/// Rebuild the in-memory index when note stats changed. Never writes the vault.
+pub fn refresh_handler(move handler: McpHandler) -> McpHandler needs { std.sys.Fs } fails { std.sys.IoError } {
+    let next = vault_core.vault_fingerprint(handler.root)?
+    if next == handler.fingerprint { return handler }
+    let rev = handler.index.revision + 1
+    let initialized = handler.initialized
+    let loaded = load_handler(handler.root)?
+    loaded.index.revision = rev
+    loaded.initialized = initialized
+    loaded
 }
 
 priv fn write_raw(mut out: jsonrpc.ResultWriter, json: str) fails { jsonrpc.RpcError } {

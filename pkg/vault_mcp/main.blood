@@ -76,6 +76,16 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         if line is .None { break }
         if line is .Some(payload) {
             if payload.trim().len() == 0 { continue }
+            let current = server.into_handler()
+            let refreshed = try {
+                refresh_handler(current)?
+            } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("error: vault refresh failed")
+                    return 2
+                },
+            }
+            server = jsonrpc.Server.new<McpHandler>(refreshed)
             if server.handle_str(payload) is .Some(reply) {
                 let frame = "$reply\n"
                 if !write_out(frame) { return 1 }
