@@ -167,7 +167,10 @@ test "lint parity matches muninn-vault-lint on fixture, locked, and odd vaults" 
         let bad: Vec<u8> = [255u8, 254u8]
         std.sys.Fs.write(odd.join("Bad.md")?, bad)?
         std.sys.write_text(std.path.join(odd.join("sub")?, "Deep.md"), "# Deep\n")?
-        std.sys.Fs.symlink("Visible.md", odd.join("AliasLink.md")?)?
+        // Blood 0.0.22 Fs.symlink fails ENOSYS on Windows. Linux and macOS still require the link.
+        if !windows_host() {
+            std.sys.Fs.symlink("Visible.md", odd.join("AliasLink.md")?)?
+        }
         assert_lint_parity(odd.path(), true)?
         assert_lint_parity(odd.path(), false)?
     }
