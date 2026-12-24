@@ -1,0 +1,105 @@
+//! MCP handshake and JSON-RPC dispatch on Blood's jsonrpc server.
+
+namespace vault_mcp
+
+pub const PROTOCOL_LATEST: str = "2025-11-25"
+pub const PROTOCOL_PREV: str = "2025-06-18"
+
+pub struct McpHandler {
+    pub root: str
+    pub index: vault_core.VaultIndex
+    pub links_text: str
+    pub lint_json: str
+    pub lint_json_no_fragments: str
+    pub fingerprint: str
+    pub initialized: bool
+}
+
+pub fn supported_protocol(requested: str) -> str {
+    if requested == PROTOCOL_PREV || requested == PROTOCOL_LATEST { requested.clone() } else { PROTOCOL_LATEST.clone() }
+}
+
+pub fn load_handler(root: str) -> McpHandler needs { std.sys.Fs } fails { std.sys.IoError } {
+    let index = vault_core.open_index(root)?
+    let links_text = vault_core.list_links_text(vault_core.list_links(root)?)
+    let lint_json = vault_core.lint_json_compact(vault_core.lint_vault(root, true)?)
+    let lint_json_no_fragments = vault_core.lint_json_compact(vault_core.lint_vault(root, false)?)
+    let fingerprint = vault_core.vault_fingerprint(root)?
+    McpHandler {
+        root: root.clone(),
+        index,
+        links_text,
+        lint_json,
+        lint_json_no_fragments,
+        fingerprint,
+        initialized: false,
+    }
+}
+
+/// Rebuild the in-memory index when note stats changed. Never writes the vault.
+pub fn refresh_handler(move handler: McpHandler) -> McpHandler needs { std.sys.Fs } fails { std.sys.IoError } {
+    let next = vault_core.vault_fingerprint(handler.root)?
+    if next == handler.fingerprint { return handler }
+    let rev = handler.index.revision + 1
+    let initialized = handler.initialized
+    let loaded = load_handler(handler.root)?
+    loaded.index.revision = rev
+    loaded.initialized = initialized
+    loaded
+}
+
+priv fn write_raw(mut out: jsonrpc.ResultWriter, json: str) fails { jsonrpc.RpcError } {
+    try {
+        out.raw(json)?
+    } catch {
+        jsonrpc.Error { .. } => { fail jsonrpc.RpcError.internal_error("could not write result") },
+    }
+}
+
+impl jsonrpc.Handler for McpHandler {
+    fn call(mut h: McpHandler, req: jsonrpc.RequestView, mut out: jsonrpc.ResultWriter) fails { jsonrpc.RpcError } {
+        let method = try {
+            req.method_str()?
+        } catch {
+            jsonrpc.Error { .. } => { fail jsonrpc.RpcError.invalid_request() },
+        }
+        if method == "initialize" {
+            let requested = field_str(req.params_raw, "protocolVersion") ?? PROTOCOL_LATEST
+            let version = supported_protocol(requested)
+            h.initialized = true
+            let result = "{\"protocolVersion\":${jstr(version)},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"vault-mcp\",\"version\":${jstr(VERSION)}}}"
+            write_raw(mut out, result)?
+            return
+        }
+        if method == "ping" {
+            write_raw(mut out, "{}")?
+            return
+        }
+        if method == "tools/list" {
+            write_raw(mut out, catalog_json())?
+            return
+        }
+        if method == "tools/call" {
+            let name = field_str(req.params_raw, "name") ?? ""
+            if name.len() == 0 { fail jsonrpc.RpcError.invalid_params("missing tool name") }
+            let result = call_tool(h, name, req.params_raw)
+            write_raw(mut out, result)?
+            return
+        }
+        fail jsonrpc.RpcError.method_not_found_name(method)
+    }
+
+    fn notify(mut h: McpHandler, req: jsonrpc.RequestView) {
+        let method = try { req.method_str()? } catch { jsonrpc.Error { .. } => "invalid", }
+        if method == "notifications/initialized" {
+            h.initialized = true
+        }
+    }
+}
+
+/// Handle one JSON-RPC payload. Returns the response and the updated handler.
+pub fn handle_payload(move handler: McpHandler, payload: str) -> (Option<str>, McpHandler) {
+    let server = jsonrpc.Server.new<McpHandler>(move handler)
+    let reply = server.handle_str(payload)
+    (reply, server.into_handler())
+}
