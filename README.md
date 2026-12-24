@@ -3,7 +3,8 @@
 Pure-Blood, read-only toolkit for Muninn vaults: scan, link resolution, backlinks, tags,
 search, orphans, lint, a CLI, and a stdio MCP server for coding agents.
 
-The compiler pin is Blood `0.0.22`. The toolkit never writes inside a vault, including caches.
+The compiler pin is Blood `0.0.22`. The toolkit never writes inside a vault, including caches. A vault path may be a symlink to a
+directory; the root is resolved once. Symlinks inside the vault are still skipped.
 
 ## Dependencies
 

@@ -24,15 +24,33 @@ priv struct DirJob {
 }
 
 /// Walk `root` with the same inclusion rules scan and refresh share. Does not read file bodies.
-pub fn walk_vault(root: str) -> Walk needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Resolve a vault root once. A symlink to a directory is accepted; entries inside stay unfollowed.
+pub fn resolve_vault_root(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let st = std.sys.Fs.stat(root)?
+    if st.kind is .Symlink {
+        let resolved = std.sys.Fs.resolve(root)?
+        let target = std.sys.Fs.stat(resolved)?
+        if !(target.kind is .Dir) {
+            fail std.sys.io(std.sys.IoKind.NotDir, root)
+        }
+        return resolved
+    }
+    if !(st.kind is .Dir) {
+        fail std.sys.io(std.sys.IoKind.NotDir, root)
+    }
+    root.clone()
+}
+
+pub fn walk_vault(root: str) -> Walk needs { std.sys.Fs } fails { std.sys.IoError } {
+    let resolved = resolve_vault_root(root)?
+    let st = std.sys.Fs.stat(resolved)?
     if !(st.kind is .Dir) {
         fail std.sys.io(std.sys.IoKind.NotDir, root)
     }
     let files: Vec<WalkFile> = []
     let dirs: Vec<str> = [""]
     let empty_stems: u64 = 0
-    let stack: Vec<DirJob> = [DirJob { path: root.clone(), rel: "", depth: 0 }]
+    let stack: Vec<DirJob> = [DirJob { path: resolved.clone(), rel: "", depth: 0 }]
     while stack.len() > 0 {
         let job = try { stack.pop()? } catch { std.NotFound { .. } => break }
         let entries = try {
