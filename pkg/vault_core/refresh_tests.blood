@@ -1,0 +1,29 @@
+//! Fingerprint must notice a same-size edit even when mtime is restored.
+
+namespace vault_core
+
+test "fingerprint changes after a same-size edit with mtime restored" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vault-fp")?
+        defer { let _ = tmp.close_quiet() }
+        let note = tmp.join("Home.md")?
+        let attach = tmp.join("pic.png")?
+        std.sys.write_text(note, "# Home\naaaa\n")?
+        std.sys.write_text(attach, "png1")?
+        let before = vault_fingerprint(tmp.path())?
+        let note_stat = std.sys.Fs.stat(note)?
+        let attach_stat = std.sys.Fs.stat(attach)?
+        std.sys.write_text(note, "# Home\nbbbb\n")?
+        std.sys.write_text(attach, "png2")?
+        std.sys.Fs.set_times(note, .Omit, .At { value: note_stat.modified })?
+        std.sys.Fs.set_times(attach, .Omit, .At { value: attach_stat.modified })?
+        let restored_note = std.sys.Fs.stat(note)?
+        let restored_attach = std.sys.Fs.stat(attach)?
+        assert restored_note.len == note_stat.len
+        assert restored_attach.len == attach_stat.len
+        assert restored_note.modified.ns == note_stat.modified.ns
+        assert restored_attach.modified.ns == attach_stat.modified.ns
+        let after = vault_fingerprint(tmp.path())?
+        assert before != after
+    }
+}

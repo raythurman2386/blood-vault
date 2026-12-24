@@ -41,10 +41,38 @@ pub fn filter_locked_findings(report: muninn_vault_lint.Report, locked: Map<str,
     }
 }
 
-/// Lint a vault with muninn-vault-lint, then hide locked-note findings.
+priv fn locked_body_link_count(root: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let scan = scan_vault(root)?
+    let n: u64 = 0
+    for note in scan.notes {
+        if !note.locked { continue }
+        let path = std.path.join(root, note.rel)
+        let raw = try {
+            std.sys.Fs.read_text(path)?
+        } catch {
+            std.sys.IoError { .. } => continue,
+            std.Malformed { .. } => continue,
+        }
+        n += wikilink.parse_links(raw).len()
+    }
+    n
+}
+
+/// Lint a vault with muninn-vault-lint, then hide locked-note findings and link counts.
 pub fn lint_vault(root: str, check_fragments: bool) -> muninn_vault_lint.Report needs { std.sys.Fs } fails { std.sys.IoError } {
     let report = muninn_vault_lint.lint_vault(root, muninn_vault_lint.Options { check_fragments })?
-    filter_locked_findings(report, locked_paths(root)?)
+    let filtered = filter_locked_findings(report, locked_paths(root)?)
+    let hidden = locked_body_link_count(root)?
+    let links = if filtered.links > hidden { filtered.links - hidden } else { 0 }
+    muninn_vault_lint.Report {
+        notes: filtered.notes,
+        links,
+        broken_links: filtered.broken_links,
+        broken_fragments: filtered.broken_fragments,
+        duplicates: filtered.duplicates,
+        skipped: filtered.skipped,
+        ok: filtered.ok,
+    }
 }
 
 /// Pretty JSON for a lint report.

@@ -1,0 +1,39 @@
+//! Oversize stdin framing keeps the following line intact.
+
+namespace vault_mcp
+
+priv fn push_text(mut framer: StdinFramer, text: str) {
+    framer_push(mut framer, std.bytes.of_str(text))
+}
+
+test "oversize line yields one parse error and keeps the next line" {
+    let framer = stdin_framer()
+    let chunk = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < MAX_STDIN_LINE + 8 {
+        chunk.push_byte(120)
+        i += 1
+    }
+    chunk.push_byte(10)
+    framer_push(mut framer, chunk.view_of())
+    push_text(mut framer, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")
+    framer_eof(mut framer)
+    let first = framer_next(mut framer)
+    assert first is .ParseError
+    let second = framer_next(mut framer)
+    assert second is .Line(bytes) && std.text.from_utf8(bytes)? == "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+    let third = framer_next(mut framer)
+    assert third is .Eof
+}
+
+test "invalid utf-8 stays one line" {
+    let framer = stdin_framer()
+    let bad: Vec<u8> = [255, 254, 10]
+    framer_push(mut framer, bad)
+    push_text(mut framer, "ok\n")
+    framer_eof(mut framer)
+    let first = framer_next(mut framer)
+    assert first is .Line(bytes) && bytes.len() == 2 && bytes[0] == 255
+    let second = framer_next(mut framer)
+    assert second is .Line(bytes) && std.text.from_utf8(bytes)? == "ok"
+}

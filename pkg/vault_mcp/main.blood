@@ -60,30 +60,35 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         },
     }
     let server = jsonrpc.Server.new<McpHandler>(handler)
-    let reader = std.io.StdinLineReader.new(std.io.Options.default())
+    let framer = stdin_framer()
     loop {
-        let line = try {
-            reader.next_line_bytes()?
-        } catch {
-            std.sys.IoError { .. } => {
-                std.sys.Stdio.eprintln("error: stdin read failed")
-                return 2
-            },
-            std.io.TooLong { .. } => {
-                let frame = "${parse_error_frame()}\n"
-                if !write_out(frame) { return 1 }
-                reader = std.io.StdinLineReader.new(std.io.Options.default())
-                continue
-            },
+        let frame = framer_next(mut framer)
+        if frame is .NeedMore {
+            let chunk = std.bytes.Bytes.new()
+            let got = try {
+                std.sys.Stdio.read_in(mut chunk)?
+            } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("error: stdin read failed")
+                    return 2
+                },
+            }
+            if got == 0 { framer_eof(mut framer) } else { framer_push(mut framer, chunk.view_of()) }
+            continue
         }
-        if line is .None { break }
-        if line is .Some(bytes) {
+        if frame is .Eof { break }
+        if frame is .ParseError {
+            let reply = "${parse_error_frame()}\n"
+            if !write_out(reply) { return 1 }
+            continue
+        }
+        if frame is .Line(bytes) {
             let payload = try {
                 std.text.from_utf8(bytes)?
             } catch {
                 std.Malformed { .. } => {
-                    let frame = "${parse_error_frame()}\n"
-                    if !write_out(frame) { return 1 }
+                    let reply = "${parse_error_frame()}\n"
+                    if !write_out(reply) { return 1 }
                     continue
                 },
             }
@@ -103,8 +108,8 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
                     std.sys.Stdio.eprintln("error: MCP response was not a single line")
                     return 1
                 }
-                let frame = "$reply\n"
-                if !write_out(frame) { return 1 }
+                let out = "$reply\n"
+                if !write_out(out) { return 1 }
             }
         }
     }
