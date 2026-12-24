@@ -119,3 +119,8 @@ jobs:
           proc.wait(timeout=10)
           print("mcp smoke ok")
           PY
+
+      - name: MCP client smoke
+        run: |
+          python3 -m pip install --user 'mcp==2.4.1'
+          python3 scripts/mcp_client_smoke.py ./vault-mcp fixtures/edge_cases
