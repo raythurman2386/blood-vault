@@ -1,0 +1,77 @@
+//! Scan and the refresh stat walk must visit the same included paths.
+
+namespace vault_core
+
+priv fn walk_fixture_root() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists("fixtures/edge_cases")? { "fixtures/edge_cases" }
+    else if std.sys.Fs.exists("../fixtures/edge_cases")? { "../fixtures/edge_cases" }
+    else { "../../fixtures/edge_cases" }
+}
+
+priv fn sorted_copy(move items: Vec<str>) -> Vec<str> {
+    let out = items
+    out.sort_by(|a: str, b: str| -> std.Ordering { cmp_ci(a, b) })
+    out.clone()
+}
+
+priv fn walk_paths(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let walked = walk_vault(root)?
+    let out: Vec<str> = []
+    for file in walked.files { out.push(file.rel.clone()) }
+    sorted_copy(out)
+}
+
+priv fn scan_and_skipped_paths(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let scan = scan_vault(root)?
+    let walked = walk_vault(root)?
+    let out: Vec<str> = []
+    for note in scan.notes { out.push(note.rel.clone()) }
+    for rel in scan.attachments { out.push(rel.clone()) }
+    for file in walked.files {
+        if !file.note { continue }
+        let listed = out.contains(file.rel)
+        if !listed { out.push(file.rel.clone()) }
+    }
+    sorted_copy(out)
+}
+
+priv fn assert_walk_matches_scan(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let stamps = vault_stamps(root)?
+    let stamp_paths: Vec<str> = []
+    for stamp in stamps { stamp_paths.push(stamp.rel.clone()) }
+    let walked = walk_paths(root)?
+    assert sorted_copy(stamp_paths) == walked
+    assert walked == scan_and_skipped_paths(root)?
+    let scan = scan_vault(root)?
+    for note in scan.notes { assert walked.contains(note.rel) }
+    for rel in scan.attachments { assert walked.contains(rel) }
+    assert !walked.contains(".hidden/Secret.md")
+    assert !walked.contains(".dotfile.md")
+    assert !walked.contains("AliasLink.md")
+}
+
+test "stat walk and scan agree on the fixture vault" {
+    provide { std.sys.Host } {
+        assert_walk_matches_scan(walk_fixture_root()?)?
+    }
+}
+
+test "stat walk and scan agree when hidden and ignored dirs are present" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vault-walk")?
+        defer { let _ = tmp.close_quiet() }
+        let root = tmp.path()
+        std.sys.write_text(tmp.join("Home.md")?, "# Home\n")?
+        std.sys.write_text(tmp.join("pic.png")?, "png")?
+        std.sys.Fs.make_dir_all(tmp.join(".hidden")?)?
+        std.sys.write_text(std.path.join(tmp.join(".hidden")?, "Secret.md"), "# Secret\n")?
+        std.sys.Fs.make_dir_all(tmp.join(".obsidian")?)?
+        std.sys.write_text(std.path.join(tmp.join(".obsidian")?, "app.json"), "{}\n")?
+        std.sys.write_text(tmp.join(".dotfile.md")?, "# Dot\n")?
+        assert_walk_matches_scan(root)?
+        let walked = walk_paths(root)?
+        assert walked.contains("Home.md")
+        assert walked.contains("pic.png")
+        assert walked.len() == 2
+    }
+}
