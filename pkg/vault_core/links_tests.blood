@@ -1,0 +1,128 @@
+//! Link resolution, list-links parity, and backlink inverse tests.
+
+namespace vault_core
+
+priv fn links_fixture_root() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists("fixtures/edge_cases")? { "fixtures/edge_cases" }
+    else if std.sys.Fs.exists("../fixtures/edge_cases")? { "../fixtures/edge_cases" }
+    else { "../../fixtures/edge_cases" }
+}
+
+test "normalise_target mirrors Muninn rules" {
+    assert normalise_target("  ./sub/Note.md#Head ") == "sub/Note"
+    assert normalise_target("\\dir\\note.MD") == "dir/note"
+    assert normalise_target("folder/") == "folder"
+    assert normalise_target("  plain  ") == "plain"
+}
+
+test "resolve prefers path, suffix, then smallest duplicate title" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/v/sub")?
+        std.sys.Fs.make_dir_all("/v/a")?
+        std.sys.Fs.make_dir_all("/v/b")?
+        std.sys.write_text("/v/Home.md", "[[sub/Deep]] [[Deep]] [[Dup]] [[wrong/Deep]] [[case]]\n")?
+        std.sys.write_text("/v/sub/Deep.md", "# Deep\n")?
+        std.sys.write_text("/v/a/Dup.md", "a\n")?
+        std.sys.write_text("/v/b/Dup.md", "b\n")?
+        std.sys.write_text("/v/Case.MD", "c\n")?
+        let idx = open_index("/v")?
+        assert resolve_target(idx.notes, "sub/Deep") is .Some(id) && idx.notes[id].rel == "sub/Deep.md"
+        assert resolve_target(idx.notes, "Deep") is .Some(id) && idx.notes[id].rel == "sub/Deep.md"
+        assert resolve_target(idx.notes, "Dup") is .Some(id) && idx.notes[id].rel == "a/Dup.md"
+        assert resolve_target(idx.notes, "wrong/Deep") is .None
+        assert resolve_target(idx.notes, "case") is .Some(id) && idx.notes[id].rel == "Case.MD"
+        assert resolve_target(idx.notes, "Nickname") is .None
+    }
+}
+
+test "locked notes contribute no outlinks but still receive backlinks" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/lock")?
+        std.sys.write_text("/lock/Home.md", "see [[Secret]]\n")?
+        std.sys.write_text("/lock/Secret.md", "MUNINN-NOTE-LOCK v2\n[[Home]] #hidden\n")?
+        let idx = open_index("/lock")?
+        let home = find_note(idx, "Home")
+        let secret = find_note(idx, "Secret")
+        assert home is .Some(_)
+        assert secret is .Some(_)
+        if home is .Some(h) && secret is .Some(s) {
+            assert idx.notes[s].locked
+            assert idx.outs[s].len() == 0
+            assert idx.links[s].len() == 0
+            assert idx.backlinks[s].contains("Home.md")
+            assert idx.links[h].contains("Secret.md")
+        }
+        let lines = list_links("/lock")?
+        assert lines.len() == 1
+        assert lines[0] == "Home.md -> Secret.md"
+    }
+}
+
+test "attachments resolve and missing attachments stay missing" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/att/assets")?
+        std.sys.write_text("/att/Home.md", "![[pic.png]] ![[img.png|100]] ![[gone.pdf]]\n")?
+        std.sys.write_text("/att/pic.png", "png")?
+        std.sys.write_text("/att/assets/img.png", "img")?
+        let idx = open_index("/att")?
+        let home = find_note(idx, "Home.md")
+        assert home is .Some(_)
+        if home is .Some(h) {
+            assert idx.outs[h].len() == 3
+            assert idx.outs[h][0].status is .Attachment
+            assert idx.outs[h][1].status is .Attachment
+            assert idx.outs[h][2].status is .Missing
+        }
+    }
+}
+
+test "list_links matches muninn-vault-lint on the fixture vault" {
+    provide { std.sys.Host } {
+        let root = links_fixture_root()?
+        let ours = list_links(root)?
+        let theirs = muninn_vault_lint.list_links(root)?
+        assert ours.len() == theirs.len()
+        let i: u64 = 0
+        while i < ours.len() {
+            assert ours[i] == theirs[i]
+            i += 1
+        }
+        assert list_links_text(ours) == list_links_text(theirs)
+    }
+}
+
+test "backlinks are the inverse of outlinks" {
+    provide { std.sys.Host } {
+        let root = links_fixture_root()?
+        let idx = open_index(root)?
+        let i: u64 = 0
+        while i < idx.notes.len() {
+            for target in idx.links[i] {
+                let dest = find_note(idx, target)
+                assert dest is .Some(_)
+                if dest is .Some(d) {
+                    assert idx.backlinks[d].contains(idx.notes[i].rel)
+                }
+            }
+            for src in idx.backlinks[i] {
+                let from = find_note(idx, src)
+                assert from is .Some(_)
+                if from is .Some(f) {
+                    assert idx.links[f].contains(idx.notes[i].rel)
+                }
+            }
+            i += 1
+        }
+    }
+}
+
+test "self links resolve and are omitted from Note.links" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/self")?
+        std.sys.write_text("/self/Home.md", "# Local\n[[#Local]]\n")?
+        let idx = open_index("/self")?
+        assert idx.outs[0].len() == 1
+        assert idx.outs[0][0].status is .SelfLink
+        assert idx.links[0].len() == 0
+    }
+}

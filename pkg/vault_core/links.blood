@@ -1,0 +1,403 @@
+//! Link resolution, outlinks, backlinks and attachments.
+//!
+//! Resolution mirrors Muninn: path-qualified targets match stem then suffix, bare titles
+//! match the smallest `rel`, self links resolve to the current note. Locked note bodies
+//! contribute no outgoing links; links to a locked note still resolve.
+
+namespace vault_core
+
+/// How a parsed wikilink landed.
+@derive(std.Eq, std.Show, Copy)
+pub enum LinkStatus {
+    Resolved
+    Attachment
+    Missing
+    SelfLink
+}
+
+/// One outgoing wikilink occurrence.
+@derive(std.Eq, std.Show)
+pub struct LinkRec {
+    pub start: u64
+    pub end: u64
+    pub line: u64
+    pub raw_target: str
+    pub heading: Option<str>
+    pub alias: Option<str>
+    pub embed: bool
+    pub resolved: Option<str>
+    pub status: LinkStatus
+}
+
+/// One incoming link.
+@derive(std.Eq, std.Show)
+pub struct BacklinkRec {
+    pub from_rel: str
+    pub line: u64
+    pub raw: str
+    pub embed: bool
+}
+
+/// Indexed vault after scan and link resolution.
+@derive(std.Eq, std.Show)
+pub struct VaultIndex {
+    pub root: str
+    pub notes: Vec<NoteRec>
+    pub outs: Vec<Vec<LinkRec>>
+    pub links: Vec<Vec<str>>
+    pub backlinks: Vec<Vec<str>>
+    pub backlink_recs: Vec<Vec<BacklinkRec>>
+    pub broken: Vec<str>
+    pub attachments: Vec<str>
+    pub dirs: Vec<str>
+    pub skipped: u64
+    pub revision: u64
+}
+
+priv struct Indexed {
+    by_path: Map<str, u64>
+    by_title: Map<str, u64>
+}
+
+/// 1-based line number containing the byte at `offset`.
+pub fn line_of(source: str, offset: u64) -> u64 {
+    let limit = if offset > source.len() { source.len() } else { offset }
+    let line: u64 = 1
+    let i: u64 = 0
+    while i < limit {
+        if source.byte(i) == 10 { line += 1 }
+        i += 1
+    }
+    line
+}
+
+priv fn find_byte(s: str, needle: u8) -> Option<u64> {
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == needle { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+priv fn ascii_lower(b: u8) -> u8 {
+    if b >= 65 && b <= 90 { b + 32 } else { b }
+}
+
+/// Normalise a link target the way Muninn does.
+pub fn normalise_target(target: str) -> str {
+    let value = target.trim().replace("\\", "/")
+    let hash: Option<u64> = find_byte(value, 35)
+    if hash is .Some(at) {
+        value = value[0..at].clone()
+    }
+    while value.starts_with("./") {
+        value = value[2..value.len()].clone()
+    }
+    while value.starts_with("/") {
+        value = value[1..value.len()].clone()
+    }
+    let end = value.len()
+    while end > 1 && value.byte(end - 1) == 47 { end -= 1 }
+    if end != value.len() { value = value[0..end].clone() }
+    if ends_with_md(value) {
+        value = value[0..value.len() - 3].clone()
+    }
+    value.trim().clone()
+}
+
+priv fn path_file_name(path: str) -> str {
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < path.len() {
+        let b = path.byte(i)
+        if b == 47 || b == 92 { start = i + 1 }
+        i += 1
+    }
+    path[start..path.len()].clone()
+}
+
+/// Whether `target` names an attachment by a non-empty non-`.md` extension.
+pub fn is_attachment_target(target: str) -> bool {
+    let name = path_file_name(target)
+    if name.len() == 0 { return false }
+    let dot: Option<u64> = .None
+    let i: u64 = 0
+    while i < name.len() {
+        if name.byte(i) == 46 { dot = .Some(i) }
+        i += 1
+    }
+    if dot is .Some(at) {
+        if at == 0 || at + 1 >= name.len() { return false }
+        let ext = name[at + 1..name.len()]
+        let is_md = ext.len() == 2
+            && ascii_lower(ext.byte(0)) == 109
+            && ascii_lower(ext.byte(1)) == 100
+        return !is_md
+    }
+    false
+}
+
+priv fn is_existing_file(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.stat(path)?
+        st.kind is .File
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// Resolve an attachment with Muninn's `attachment_path` rules. Returns the vault-relative path.
+pub fn attachment_rel(root: str, folder: str, target: str, dirs: Vec<str>) -> Option<str> needs { std.sys.Fs } {
+    let rel = target.trim().replace("\\", "/")
+    if rel.starts_with("/") { return .None }
+    while rel.starts_with("./") { rel = rel[2..rel.len()].clone() }
+    if rel.len() == 0 { return .None }
+    let seg_start: u64 = 0
+    let i: u64 = 0
+    while i <= rel.len() {
+        if i == rel.len() || rel.byte(i) == 47 {
+            if i == seg_start { return .None }
+            let seg = rel[seg_start..i]
+            if seg == "." || seg == ".." { return .None }
+            seg_start = i + 1
+        }
+        i += 1
+    }
+    let name = path_file_name(rel)
+    if folder.len() > 0 {
+        let base = std.path.join(root, folder)
+        if is_existing_file(std.path.join(base, rel)) {
+            return .Some(rel_join(folder, rel))
+        }
+    }
+    if is_existing_file(std.path.join(root, rel)) { return .Some(rel.clone()) }
+    let d: u64 = 0
+    while d < dirs.len() {
+        let base = std.path.join(root, dirs[d])
+        if is_existing_file(std.path.join(base, rel)) {
+            if dirs[d].len() == 0 { return .Some(rel.clone()) }
+            return .Some(rel_join(dirs[d], rel))
+        }
+        if name != rel && is_existing_file(std.path.join(base, name)) {
+            if dirs[d].len() == 0 { return .Some(name.clone()) }
+            return .Some(rel_join(dirs[d], name))
+        }
+        d += 1
+    }
+    .None
+}
+
+priv fn build_index(notes: Vec<NoteRec>) -> Indexed {
+    let by_path: Map<str, u64> = Map.new<str, u64>()
+    let by_title: Map<str, u64> = Map.new<str, u64>()
+    let i: u64 = 0
+    while i < notes.len() {
+        let stem_key = std.text.lower(notes[i].stem)
+        if by_path.lookup_str(stem_key) is .None {
+            by_path.insert(std.text.lower(notes[i].stem), i)
+        }
+        let title_key = std.text.lower(notes[i].title)
+        if by_title.lookup_str(title_key) is .None {
+            by_title.insert(std.text.lower(notes[i].title), i)
+        }
+        i += 1
+    }
+    Indexed { by_path, by_title }
+}
+
+/// Resolve a link target (without heading) to a note id.
+pub fn resolve_target(notes: Vec<NoteRec>, target: str) -> Option<u64> {
+    let index = build_index(notes)
+    resolve_with_index(notes, index, target)
+}
+
+priv fn resolve_with_index(notes: Vec<NoteRec>, index: Indexed, target: str) -> Option<u64> {
+    let norm = normalise_target(target)
+    if norm.len() == 0 { return .None }
+    let lower = std.text.lower(norm)
+    if lower.contains("/") {
+        if index.by_path.lookup_str(lower) is .Some(id) { return .Some(id) }
+        let tail = "/$lower"
+        let i: u64 = 0
+        while i < notes.len() {
+            if std.text.lower(notes[i].stem).ends_with(tail) { return .Some(i) }
+            i += 1
+        }
+        .None
+    } else {
+        index.by_title.lookup_str(lower)
+    }
+}
+
+/// Find a note id by vault-relative path or Muninn target.
+pub fn find_note(index: VaultIndex, note: str) -> Option<u64> {
+    let i: u64 = 0
+    while i < index.notes.len() {
+        if index.notes[i].rel == note { return .Some(i) }
+        i += 1
+    }
+    resolve_target(index.notes, note)
+}
+
+priv fn is_embed(source: str, start: u64) -> bool {
+    start > 0 && source.byte(start - 1) == 33 && (start < 2 || source.byte(start - 2) != 92)
+}
+
+priv fn sort_unique_strs(items: Vec<str>) -> Vec<str> {
+    let sorted = items.clone()
+    sorted.sort_by(|a: str, b: str| -> std.Ordering { cmp_ci(a, b) })
+    let out: Vec<str> = []
+    for item in sorted {
+        if out.len() == 0 || out[out.len() - 1] != item { out.push(item.clone()) }
+    }
+    out
+}
+
+/// Build the vault index: scan, parse unlocked bodies, resolve links.
+pub fn open_index(root: str) -> VaultIndex needs { std.sys.Fs } fails { std.sys.IoError } {
+    let scan = scan_vault(root)?
+    let notes = scan.notes
+    let index = build_index(notes)
+    let outs: Vec<Vec<LinkRec>> = []
+    let links: Vec<Vec<str>> = []
+    let backlinks: Vec<Vec<str>> = []
+    let backlink_recs: Vec<Vec<BacklinkRec>> = []
+    let i: u64 = 0
+    while i < notes.len() {
+        outs.push([])
+        links.push([])
+        backlinks.push([])
+        backlink_recs.push([])
+        i += 1
+    }
+    let broken: Vec<str> = []
+    i = 0
+    while i < notes.len() {
+        if notes[i].locked {
+            i += 1
+            continue
+        }
+        let source = notes[i].source.clone()
+        let parsed = wikilink.parse_links(source)
+        for link in parsed {
+            let embed = is_embed(source, link.start)
+            let line = line_of(source, link.start)
+            let resolved_id: Option<u64> = if link.target.len() == 0 {
+                .Some(i)
+            } else {
+                resolve_with_index(notes, index, link.target)
+            }
+            let rec_status: LinkStatus = .Missing
+            let rec_resolved: Option<str> = .None
+            if resolved_id is .Some(id) {
+                rec_resolved = .Some(notes[id].rel.clone())
+                if id == i {
+                    rec_status = .SelfLink
+                } else {
+                    rec_status = .Resolved
+                    if !links[i].contains(notes[id].rel) {
+                        links[i].push(notes[id].rel.clone())
+                    }
+                    if !backlinks[id].contains(notes[i].rel) {
+                        backlinks[id].push(notes[i].rel.clone())
+                    }
+                    backlink_recs[id].push(BacklinkRec {
+                        from_rel: notes[i].rel.clone(),
+                        line,
+                        raw: link.target.clone(),
+                        embed,
+                    })
+                }
+            } else if is_attachment_target(link.target) {
+                if attachment_rel(root, folder_of(notes[i].rel), link.target, scan.dirs) is .Some(att) {
+                    rec_status = .Attachment
+                    rec_resolved = .Some(att)
+                } else {
+                    rec_status = .Missing
+                    broken.push(link.target.clone())
+                }
+            } else {
+                rec_status = .Missing
+                broken.push(link.target.clone())
+            }
+            outs[i].push(LinkRec {
+                start: link.start,
+                end: link.end,
+                line,
+                raw_target: link.target.clone(),
+                heading: link.heading.clone(),
+                alias: link.alias.clone(),
+                embed,
+                resolved: rec_resolved,
+                status: rec_status,
+            })
+        }
+        links[i] = sort_unique_strs(links[i])
+        i += 1
+    }
+    i = 0
+    while i < notes.len() {
+        backlinks[i] = sort_unique_strs(backlinks[i])
+        i += 1
+    }
+    VaultIndex {
+        root: root.clone(),
+        notes,
+        outs,
+        links,
+        backlinks,
+        backlink_recs,
+        broken: sort_unique_strs(broken),
+        attachments: scan.attachments,
+        dirs: scan.dirs,
+        skipped: scan.skipped,
+        revision: 1,
+    }
+}
+
+/// Sorted, deduplicated `referrer -> target` lines matching muninn-vault-lint `list_links`.
+/// Locked note bodies contribute no lines.
+pub fn list_links(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let scan = scan_vault(root)?
+    let notes = scan.notes
+    let index = build_index(notes)
+    let lines: Vec<str> = []
+    let i: u64 = 0
+    while i < notes.len() {
+        if notes[i].locked {
+            i += 1
+            continue
+        }
+        let parsed = wikilink.parse_links(notes[i].source)
+        for link in parsed {
+            let target = if link.target.len() == 0 {
+                notes[i].rel.clone()
+            } else if resolve_with_index(notes, index, link.target) is .Some(id) {
+                notes[id].rel.clone()
+            } else {
+                "missing:${link.target}"
+            }
+            lines.push("${notes[i].rel} -> $target")
+        }
+        i += 1
+    }
+    lines.sort()
+    let out: Vec<str> = []
+    for line in move lines {
+        if out.len() == 0 || out[out.len() - 1] != line {
+            out.push(line)
+        }
+    }
+    out
+}
+
+/// Join list-links lines with trailing newlines, matching CLI output.
+pub fn list_links_text(lines: Vec<str>) -> str {
+    let out = ""
+    for line in lines {
+        out.push(line)
+        out.push("\n")
+    }
+    out
+}
