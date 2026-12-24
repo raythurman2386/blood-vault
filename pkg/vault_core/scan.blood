@@ -193,66 +193,10 @@ priv fn scan_bundle(root: str, hash_notes: bool) -> ScanBundle needs { std.sys.F
     }
 }
 
-priv fn read_note_text(path: str) -> Option<str> needs { std.sys.Fs } {
-    try {
-        let st = std.sys.Fs.stat(path)?
-        if st.len > MAX_NOTE_BYTES { return .None }
-        .Some(std.sys.Fs.read_text(path)?)
-    } catch {
-        std.sys.IoError { .. } => .None,
-        std.Malformed { .. } => .None,
-    }
-}
-
 /// Walk `root` and read every visible Markdown note. Never writes.
 pub fn scan_vault(root: str) -> Scan needs { std.sys.Fs } fails { std.sys.IoError } {
-    let walked = walk_vault(root)?
-    let notes: Vec<NoteRec> = []
-    let skipped = walked.empty_stems
-    let attachments: Vec<str> = []
-    for file in walked.files {
-        if !file.note {
-            attachments.push(file.rel.clone())
-            continue
-        }
-        let title = stem_of(file.name)
-        if read_note_text(file.path) is .Some(raw) {
-            let locked = is_locked_source(raw)
-            let source = if locked { "" } else { raw.clone() }
-            let meta = try {
-                std.sys.Fs.stat(file.path)?
-            } catch {
-                std.sys.IoError { .. } => {
-                    skipped += 1
-                    continue
-                },
-            }
-            let stem = if file.rel.len() >= 3 { file.rel[0..file.rel.len() - 3].clone() } else { file.rel.clone() }
-            notes.push(NoteRec {
-                rel: file.rel.clone(),
-                title: title.clone(),
-                stem,
-                locked,
-                source,
-                size: meta.len,
-                mtime_ns: meta.modified.ns,
-                ctime_ns: meta.changed.ns,
-                inode: meta.inode,
-                inode_hi: meta.inode_hi,
-            })
-        } else {
-            skipped += 1
-        }
-    }
-    sort_notes(mut notes)
-    sort_strs(mut attachments)
-    Scan {
-        root: root.clone(),
-        notes,
-        skipped,
-        dirs: walked.dirs,
-        attachments,
-    }
+    let bundle = scan_bundle(root, false)?
+    bundle.scan
 }
 
 /// Frontmatter of an unlocked note. Locked notes have no readable body.
