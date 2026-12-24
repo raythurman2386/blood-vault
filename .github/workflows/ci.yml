@@ -107,6 +107,9 @@ jobs:
       - name: Test
         run: blood test .
 
+      - name: Lint parity
+        run: blood test vault_core -k "lint parity"
+
       - name: Lint vault_core
         run: blood lint vault_core
 

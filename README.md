@@ -44,8 +44,11 @@ vault lint fixtures/edge_cases
 ```
 
 `vault links` matches `muninn --list-links` except that a locked note contributes no outgoing
-lines. `vault lint` uses muninn-vault-lint, then drops findings whose referrer is a locked
-note and leaves links inside locked-note bodies out of the `links` total. Exit codes: 0 clean,
+lines. muninn-vault-lint's public API only lints a vault path, so it cannot reuse a scan that
+blood-vault already read. `vault lint` applies the same Muninn lint rules to that scan, then
+drops findings whose referrer is a locked note and leaves links inside locked-note bodies out
+of the `links` total. CI checks that those findings match muninn-vault-lint after the same
+locked-note filter. Exit codes: 0 clean,
 1 lint problems, 2 usage or read error. An unknown `vault orphans --kind` is a usage error.
 
 ## MCP server
