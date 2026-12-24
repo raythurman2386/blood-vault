@@ -115,7 +115,17 @@ jobs:
           locked = rpc({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"read_note","arguments":{"note":"Locked"}}})
           blob = json.dumps(locked)
           assert "Locked.md" in blob and "LOCKEDBODYSECRET" not in blob, locked
+          orphans = rpc({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"find_orphans","arguments":{}}})
+          assert "Isolated.md" in json.dumps(orphans), orphans
+          lint = rpc({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"lint_vault","arguments":{}}})
+          lint_blob = json.dumps(lint)
+          assert "ZLOCKEDLINK" not in lint_blob and "LOCKEDLINKBODYSECRET" not in lint_blob, lint
           proc.stdin.close()
           proc.wait(timeout=10)
           print("mcp smoke ok")
           PY
+
+      - name: MCP client smoke
+        run: |
+          python3 -m pip install --user 'mcp==2.4.1'
+          python3 scripts/mcp_client_smoke.py ./vault-mcp fixtures/edge_cases
