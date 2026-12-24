@@ -88,6 +88,16 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
                 },
             }
             if payload.trim().len() == 0 { continue }
+            let current = server.into_handler()
+            let refreshed = try {
+                refresh_handler(current)?
+            } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("error: vault refresh failed")
+                    return 2
+                },
+            }
+            server = jsonrpc.Server.new<McpHandler>(refreshed)
             if server.handle_str(payload) is .Some(reply) {
                 if reply.contains("\n") {
                     std.sys.Stdio.eprintln("error: MCP response was not a single line")
