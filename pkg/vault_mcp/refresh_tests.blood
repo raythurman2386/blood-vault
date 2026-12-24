@@ -3,7 +3,7 @@
 namespace vault_mcp
 
 test "editing a note between calls changes search results" {
-    provide { std.sys.Host, vault_core.LintCache.Memory } {
+    provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("vault-refresh")?
         defer { let _ = tmp.close_quiet() }
         let root = tmp.path()
@@ -21,7 +21,7 @@ test "editing a note between calls changes search results" {
 }
 
 test "adding an attachment refreshes broken-link status" {
-    provide { std.sys.Host, vault_core.LintCache.Memory } {
+    provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("vault-attach")?
         defer { let _ = tmp.close_quiet() }
         let root = tmp.path()
@@ -43,7 +43,7 @@ test "adding an attachment refreshes broken-link status" {
 }
 
 test "same-size edit with restored mtime refreshes search" {
-    provide { std.sys.Host, vault_core.LintCache.Memory } {
+    provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("vault-mtime")?
         defer { let _ = tmp.close_quiet() }
         let root = tmp.path()
@@ -67,7 +67,7 @@ test "same-size edit with restored mtime refreshes search" {
 }
 
 test "malformed JSON-RPC does not crash" {
-    provide { std.sys.Host, vault_core.LintCache.Memory } {
+    provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("vault-fuzz")?
         defer { let _ = tmp.close_quiet() }
         std.sys.write_text(tmp.join("Home.md")?, "# Home\n")?

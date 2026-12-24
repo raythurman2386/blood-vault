@@ -8,12 +8,12 @@ priv fn fixture_root() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     else { "../../fixtures/edge_cases" }
 }
 
-priv fn open_handler(root: str) -> McpHandler needs { std.sys.Fs, vault_core.LintCache } fails { std.sys.IoError } {
+priv fn open_handler(root: str) -> McpHandler needs { std.sys.Fs } fails { std.sys.IoError } {
     load_handler(root)?
 }
 
 test "initialize tools/list search backlinks and locked read" {
-    provide { std.sys.Host, vault_core.LintCache.Memory } {
+    provide { std.sys.Host } {
         let root = fixture_root()?
         let handler = open_handler(root)?
         let step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}")
@@ -63,7 +63,7 @@ priv fn one_line_json(body: str) -> bool {
 }
 
 test "every tools/call response is one JSON line and locked lint stays hidden" {
-    provide { std.sys.Host, vault_core.LintCache.Memory } {
+    provide { std.sys.Host } {
         let root = fixture_root()?
         let handler = open_handler(root)?
         let calls = [
@@ -97,7 +97,7 @@ test "every tools/call response is one JSON line and locked lint stays hidden" {
 }
 
 test "older protocol version is accepted" {
-    provide { std.sys.Host, vault_core.LintCache.Memory } {
+    provide { std.sys.Host } {
         let root = fixture_root()?
         let handler = open_handler(root)?
         let step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}")
