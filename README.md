@@ -45,8 +45,8 @@ vault lint fixtures/edge_cases
 
 `vault links` matches `muninn --list-links` except that a locked note contributes no outgoing
 lines. `vault lint` uses muninn-vault-lint, then drops findings whose referrer is a locked
-note. Exit codes: 0 clean, 1 lint problems, 2 usage or read error. An unknown
-`vault orphans --kind` is a usage error.
+note and leaves links inside locked-note bodies out of the `links` total. Exit codes: 0 clean,
+1 lint problems, 2 usage or read error. An unknown `vault orphans --kind` is a usage error.
 
 ## MCP server
 
@@ -56,7 +56,8 @@ vault-mcp --vault fixtures/edge_cases
 
 The server speaks newline-delimited JSON-RPC on stdio for protocol versions `2025-06-18` and
 `2025-11-25`. Every response is exactly one line of JSON. A stdin line over 1 MiB, or a line
-that is not UTF-8, gets a parse error (`-32700`, id `null`) and the server keeps serving.
+that is not UTF-8, gets exactly one parse error (`-32700`, id `null`). The rest of an oversize
+line is discarded through the next newline, and the server keeps serving.
 Tools are read-only: `vault_stats`, `list_notes`, `search_notes`, `read_note`,
 `get_frontmatter`, `resolve_link`, `get_outlinks`, `get_backlinks`, `list_links`,
 `find_orphans`, `list_tags`, `notes_by_tag`, `lint_vault`. `read_note` accepts `section` and
@@ -83,8 +84,14 @@ v1 follows Muninn rules only:
 - path links before titles; smallest `rel` wins on duplicate titles
 - no frontmatter alias resolution, no Markdown-link internal links, no `.obsidian` excluded-files handling
 - locked notes (`MUNINN-NOTE-LOCK v<digits>`) expose title and path only; lint and MCP
-  `lint_vault` drop line-based findings whose referrer is locked, while duplicate-title
-  groups may still name that path
+  `lint_vault` drop line-based findings whose referrer is locked and omit that body's links
+  from the `links` total, while duplicate-title groups may still name that path
+
+## CI platforms
+
+Blood `v0.0.22` publishes `linux-x86_64`, `linux-arm64`, `macos-arm64`, and `windows-x86_64`.
+CI runs `ubuntu-latest`, `macos-latest` (Apple Silicon), and `windows-latest`. There is no
+macOS Intel or Windows ARM64 release asset, so those runners are not in the matrix.
 
 ## License
 

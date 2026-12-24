@@ -9,3 +9,4 @@
 - M5: read-only stdio MCP server with 13 tools
 - M6: stat-based index refresh and JSON-RPC hardening
 - M7: docs and MCP client smoke test
+- Follow-ups: one parse error for oversize or invalid UTF-8 stdin, lint link totals omit locked bodies, refresh fingerprint includes ctime and inode, verify skill, macOS and Windows CI
