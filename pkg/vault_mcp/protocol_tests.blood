@@ -1,0 +1,63 @@
+//! Scripted MCP session against the fixture vault.
+
+namespace vault_mcp
+
+priv fn fixture_root() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists("fixtures/edge_cases")? { "fixtures/edge_cases" }
+    else if std.sys.Fs.exists("../fixtures/edge_cases")? { "../fixtures/edge_cases" }
+    else { "../../fixtures/edge_cases" }
+}
+
+priv fn open_handler(root: str) -> McpHandler needs { std.sys.Fs } fails { std.sys.IoError } {
+    load_handler(root)?
+}
+
+test "initialize tools/list search backlinks and locked read" {
+    provide { std.sys.Host } {
+        let root = fixture_root()?
+        let handler = open_handler(root)?
+        let step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}")
+        let init = step.0
+        handler = step.1
+        assert init is .Some(body) && body.contains("2025-11-25")
+        step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
+        let listed = step.0
+        handler = step.1
+        assert listed is .Some(body) && body.contains("search_notes") && body.contains("get_backlinks") && body.contains("read_note")
+        step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"search_notes\",\"arguments\":{\"query\":\"orchard\"}}}")
+        let search = step.0
+        handler = step.1
+        assert search is .Some(body) && body.contains("Search Body.md")
+        step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"get_backlinks\",\"arguments\":{\"note\":\"Home\"}}}")
+        let backs = step.0
+        handler = step.1
+        assert backs is .Some(body) && body.contains("Target.md")
+        step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"read_note\",\"arguments\":{\"note\":\"Locked\"}}}")
+        let locked = step.0
+        handler = step.1
+        assert locked is .Some(body) && body.contains("Locked.md") && body.contains("\"locked\":true")
+        assert locked is .Some(body) && !body.contains("LOCKEDBODYSECRET")
+        step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"ping\"}")
+        let ping = step.0
+        handler = step.1
+        assert ping is .Some(body) && body.contains("\"result\":{}")
+        step = handle_payload(handler, "{")
+        let bad = step.0
+        handler = step.1
+        assert bad is .Some(body) && body.contains("-32700")
+        step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"read_note\",\"arguments\":{\"note\":\"../Locked.md\"}}}")
+        let escape = step.0
+        handler = step.1
+        assert escape is .Some(body) && body.contains("isError\":true")
+    }
+}
+
+test "older protocol version is accepted" {
+    provide { std.sys.Host } {
+        let root = fixture_root()?
+        let handler = open_handler(root)?
+        let step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}")
+        let init = step.0
+        assert init is .Some(body) && body.contains("2025-06-18")
+    }
+}
