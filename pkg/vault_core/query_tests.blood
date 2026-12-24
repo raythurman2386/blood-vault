@@ -106,6 +106,19 @@ test "lint and stats link totals ignore locked note bodies" {
     }
 }
 
+test "stats count unique missing targets like Muninn" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/brk")?
+        std.sys.write_text("/brk/Home.md", "[[Gone]] and [[Gone]] again\n[[Other]]\n")?
+        std.sys.write_text("/brk/Away.md", "[[gone]]\n")?
+        let idx = open_index("/brk")?
+        let stats = vault_stats(idx)
+        let lint = lint_vault("/brk", true)?
+        assert stats.broken_links == 2
+        assert lint.broken_links.len() == 3
+    }
+}
+
 test "unknown orphan kind is rejected by the validator" {
     assert valid_orphan_kind("isolated")
     assert valid_orphan_kind("no_backlinks")

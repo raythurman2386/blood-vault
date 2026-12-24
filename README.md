@@ -50,7 +50,10 @@ classifies that same target as an attachment, and lint does not count an attachm
 exists on disk as broken. muninn-vault-lint's public API only lints a vault path, so it cannot reuse a scan that
 blood-vault already read. `vault lint` applies the same Muninn lint rules to that scan, then
 drops findings whose referrer is a locked note and leaves links inside locked-note bodies out
-of the `links` total. CI checks that those findings match muninn-vault-lint after the same
+of the `links` total. `vault stats` `broken` counts unique missing targets, case-insensitively,
+the same grouping Muninn shows in `broken_links`. `vault lint` keeps muninn-vault-lint rows:
+one finding per referrer and target, so a repeated target in one note is one lint row and a
+target missing from two notes is two lint rows. CI checks that those findings match muninn-vault-lint after the same
 locked-note filter. Exit codes: 0 clean,
 1 lint problems, 2 usage or read error. An unknown `vault orphans --kind` is a usage error.
 
