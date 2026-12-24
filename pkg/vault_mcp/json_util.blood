@@ -1,0 +1,49 @@
+//! Small JSON helpers for MCP payloads.
+
+namespace vault_mcp
+
+pub fn jstr(s: str) -> str {
+    std.json.encode<str>(s)
+}
+
+pub fn cursor_of(raw: [u8]) -> std.json.Cursor {
+    std.json.Cursor.new(raw)
+}
+
+pub fn field_str(raw: [u8], key: str) -> Option<str> {
+    if raw.len == 0 { return .None }
+    try {
+        let c = std.json.Cursor.new(raw).field(key)?
+        .Some(c.as_str()?)
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+}
+
+pub fn field_u64(raw: [u8], key: str, fallback: u64) -> u64 {
+    if raw.len == 0 { return fallback }
+    try {
+        std.json.Cursor.new(raw).field(key)?.as_u64()?
+    } catch {
+        std.json.Bad { .. } => fallback,
+    }
+}
+
+pub fn field_bool(raw: [u8], key: str, fallback: bool) -> bool {
+    if raw.len == 0 { return fallback }
+    try {
+        std.json.Cursor.new(raw).field(key)?.as_bool()?
+    } catch {
+        std.json.Bad { .. } => fallback,
+    }
+}
+
+pub fn args_of(params: [u8]) -> [u8] {
+    if params.len == 0 { return params }
+    try {
+        let c = std.json.Cursor.new(params).field("arguments")?
+        c.raw()?
+    } catch {
+        std.json.Bad { .. } => params,
+    }
+}

@@ -1,0 +1,84 @@
+//! Tags, search ranking, orphans, and lint adapter tests.
+
+namespace vault_core
+
+priv fn query_fixture_root() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists("fixtures/edge_cases")? { "fixtures/edge_cases" }
+    else if std.sys.Fs.exists("../fixtures/edge_cases")? { "../fixtures/edge_cases" }
+    else { "../../fixtures/edge_cases" }
+}
+
+test "note_tags matches Muninn frontmatter and body cases" {
+    assert note_tags("---\ntags: work\n---\n#work\n") == ["work"]
+    assert note_tags("---\ntags:\n  - work\n  - home/garden\n---\n") == ["work", "home/garden"]
+    assert note_tags("---\ntags: \"alpha, beta\"\n---\n") == ["alpha", "beta"]
+    assert note_tags("---\ntag: '#work'\n---\n") == ["work"]
+    let body = note_tags("---\ntags: Ops\n---\n\n#Ops #ops #ui/menu #123 \\#not\n")
+    assert body == ["Ops", "ui/menu"]
+    assert note_tags("# Heading\n## also\n#1984\n#ok\n") == ["ok"]
+    assert note_tags("`#code` #real\n```\n#fenced\n```\n") == ["real"]
+}
+
+test "locked notes contribute no tags" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/t")?
+        std.sys.write_text("/t/Secret.md", "MUNINN-NOTE-LOCK v2\n#secretlock\n")?
+        let idx = open_index("/t")?
+        assert tags_of(idx.notes[0]).len() == 0
+    }
+}
+
+test "search ranks title hits before body hits" {
+    provide { std.sys.Host } {
+        let root = query_fixture_root()?
+        let idx = open_index(root)?
+        let title_hits = search_notes(idx, "Search Title")
+        assert title_hits.len() >= 1
+        assert title_hits[0].matched == "title"
+        assert title_hits[0].rel == "Search Title.md"
+        let hits = search_notes(idx, "orchard")
+        assert hits.len() >= 1
+        assert hits[0].rel == "Search Body.md"
+        assert hits[0].matched == "body"
+        let secret = search_notes(idx, "LOCKEDBODYSECRET")
+        assert secret.len() == 0
+        let locked_title = search_notes(idx, "Locked")
+        assert locked_title.len() >= 1
+        assert locked_title[0].rel == "Locked.md"
+    }
+}
+
+test "orphans classify isolated, no_backlinks, and dead_end" {
+    provide { std.sys.Host } {
+        let root = query_fixture_root()?
+        let idx = open_index(root)?
+        let isolated = find_orphans(idx, "isolated")
+        assert isolated.contains("Isolated.md")
+        let none = find_orphans(idx, "no_backlinks")
+        assert none.contains("No Backlinks.md")
+        assert none.contains("Isolated.md")
+        let dead = find_orphans(idx, "dead_end")
+        assert dead.contains("Dead End.md")
+        assert dead.contains("Isolated.md")
+    }
+}
+
+test "lint adapter matches muninn-vault-lint JSON" {
+    provide { std.sys.Host } {
+        let root = query_fixture_root()?
+        let ours = lint_vault(root, true)?
+        let theirs = muninn_vault_lint.lint_vault(root, muninn_vault_lint.Options {})?
+        assert ours.notes == theirs.notes
+        assert ours.skipped == theirs.skipped
+        assert lint_text(ours).contains("ZLOCKEDLINK") == false
+        assert lint_json(ours).contains("ZLOCKEDLINK") == false
+        assert lint_text(theirs).contains("ZLOCKEDLINK")
+    }
+}
+
+test "unknown orphan kind is rejected by the validator" {
+    assert valid_orphan_kind("isolated")
+    assert valid_orphan_kind("no_backlinks")
+    assert valid_orphan_kind("dead_end")
+    assert !valid_orphan_kind("nope")
+}
