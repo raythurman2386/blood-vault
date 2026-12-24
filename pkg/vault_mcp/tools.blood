@@ -1,0 +1,412 @@
+//! The 13 read-only MCP tools over vault_core.
+
+namespace vault_mcp
+
+pub const MAX_NOTE_BYTES: u64 = 8_388_608
+
+pub fn tool_error(message: str) -> str {
+    "{\"content\":[{\"type\":\"text\",\"text\":${jstr(message)}}],\"isError\":true}"
+}
+
+pub fn tool_ok(text: str, structured: str) -> str {
+    "{\"content\":[{\"type\":\"text\",\"text\":${jstr(text)}}],\"structuredContent\":$structured,\"isError\":false}"
+}
+
+priv fn unsafe_note_arg(note: str) -> bool {
+    if note.len() == 0 { return true }
+    if note.starts_with("/") || note.starts_with("\\") { return true }
+    if note.contains("..") { return true }
+    false
+}
+
+priv fn resolve_note(index: vault_core.VaultIndex, note: str) -> Option<u64> {
+    if unsafe_note_arg(note) { return .None }
+    vault_core.find_note(index, note)
+}
+
+priv fn page_limit(raw: [u8]) -> u64 {
+    let n = field_u64(raw, "limit", 50)
+    if n == 0 { 50 } else if n > 500 { 500 } else { n }
+}
+
+pub fn catalog_json() -> str {
+    let tools = [
+        tool_desc("vault_stats", "Vault counts and revision.", "{\"type\":\"object\",\"properties\":{}}"),
+        tool_desc("list_notes", "List notes.", "{\"type\":\"object\",\"properties\":{\"folder\":{\"type\":\"string\"},\"tag\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"},\"offset\":{\"type\":\"integer\"}}}"),
+        tool_desc("search_notes", "Search titles and bodies.", "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"mode\":{\"type\":\"string\"},\"tag\":{\"type\":\"string\"},\"folder\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"query\"]}"),
+        tool_desc("read_note", "Read a note. Locked notes return title and path only.", "{\"type\":\"object\",\"properties\":{\"note\":{\"type\":\"string\"},\"include_content\":{\"type\":\"boolean\"},\"section\":{\"type\":\"string\"}},\"required\":[\"note\"]}"),
+        tool_desc("get_frontmatter", "Frontmatter entries.", "{\"type\":\"object\",\"properties\":{\"note\":{\"type\":\"string\"}},\"required\":[\"note\"]}"),
+        tool_desc("resolve_link", "Resolve a wikilink target.", "{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"from\":{\"type\":\"string\"}},\"required\":[\"target\"]}"),
+        tool_desc("get_outlinks", "Outgoing links of a note.", "{\"type\":\"object\",\"properties\":{\"note\":{\"type\":\"string\"},\"include_embeds\":{\"type\":\"boolean\"}},\"required\":[\"note\"]}"),
+        tool_desc("get_backlinks", "Incoming links of a note.", "{\"type\":\"object\",\"properties\":{\"note\":{\"type\":\"string\"}},\"required\":[\"note\"]}"),
+        tool_desc("list_links", "Muninn list-links lines or JSON edges.", "{\"type\":\"object\",\"properties\":{\"format\":{\"type\":\"string\"}}}"),
+        tool_desc("find_orphans", "Orphan notes.", "{\"type\":\"object\",\"properties\":{\"kind\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"},\"offset\":{\"type\":\"integer\"}}}"),
+        tool_desc("list_tags", "Vault tags.", "{\"type\":\"object\",\"properties\":{\"prefix\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}}}"),
+        tool_desc("notes_by_tag", "Notes carrying a tag.", "{\"type\":\"object\",\"properties\":{\"tag\":{\"type\":\"string\"},\"nested\":{\"type\":\"boolean\"}},\"required\":[\"tag\"]}"),
+        tool_desc("lint_vault", "Lint report from muninn-vault-lint.", "{\"type\":\"object\",\"properties\":{\"check_fragments\":{\"type\":\"boolean\"}}}"),
+    ]
+    let out = "{\"tools\":["
+    let i: u64 = 0
+    for t in tools {
+        if i > 0 { out.push(",") }
+        out.push(t)
+        i += 1
+    }
+    out.push("]}")
+    out
+}
+
+priv fn tool_desc(name: str, description: str, schema: str) -> str {
+    "{\"name\":${jstr(name)},\"description\":${jstr(description)},\"inputSchema\":$schema,\"annotations\":{\"readOnlyHint\":true,\"destructiveHint\":false,\"idempotentHint\":true,\"openWorldHint\":false}}"
+}
+
+pub fn call_tool(handler: McpHandler, name: str, params: [u8]) -> str {
+    let index = handler.index
+    let args = args_of(params)
+    if name == "vault_stats" { return stats_tool(index) }
+    if name == "list_notes" { return list_notes_tool(index, args) }
+    if name == "search_notes" { return search_tool(index, args) }
+    if name == "read_note" { return read_tool(index, args) }
+    if name == "get_frontmatter" { return front_tool(index, args) }
+    if name == "resolve_link" { return resolve_tool(index, args) }
+    if name == "get_outlinks" { return outlinks_tool(index, args) }
+    if name == "get_backlinks" { return backlinks_tool(index, args) }
+    if name == "list_links" { return links_tool(handler, args) }
+    if name == "find_orphans" { return orphans_tool(index, args) }
+    if name == "list_tags" { return tags_tool(index, args) }
+    if name == "notes_by_tag" { return tagged_tool(index, args) }
+    if name == "lint_vault" { return lint_tool(handler, args) }
+    tool_error("unknown tool '$name'")
+}
+
+priv fn stats_tool(index: vault_core.VaultIndex) -> str {
+    let s = vault_core.vault_stats(index)
+    let structured = "{\"root_name\":${jstr(index.root)},\"notes\":${s.notes},\"links\":${s.links},\"resolved_links\":${s.resolved_links},\"broken_links\":${s.broken_links},\"attachments\":${s.attachments},\"tags\":${s.tags},\"orphans\":${s.orphans},\"skipped\":${s.skipped},\"locked\":${s.locked},\"revision\":${index.revision}}"
+    tool_ok(structured, structured)
+}
+
+priv fn list_notes_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    let folder = field_str(args, "folder") ?? ""
+    let tag = field_str(args, "tag") ?? ""
+    let want = if tag.starts_with("#") { std.text.lower(tag[1..tag.len()]) } else { std.text.lower(tag) }
+    let limit = page_limit(args)
+    let offset = field_u64(args, "offset", 0)
+    let items: Vec<str> = []
+    let i: u64 = 0
+    while i < index.notes.len() {
+        let note = index.notes[i].clone()
+        let keep = folder.len() == 0 || note.rel == folder || note.rel.starts_with("$folder/")
+        if keep && tag.len() > 0 {
+            keep = false
+            for t in vault_core.tags_of(note) {
+                if std.text.lower(t) == want { keep = true }
+            }
+        }
+        if keep {
+            let tags = vault_core.tags_of(note)
+            let tagj = "["
+            let k: u64 = 0
+            while k < tags.len() {
+                if k > 0 { tagj.push(",") }
+                tagj.push(jstr(tags[k]))
+                k += 1
+            }
+            tagj.push("]")
+            items.push("{\"rel\":${jstr(note.rel)},\"title\":${jstr(note.title)},\"tags\":$tagj,\"locked\":${note.locked},\"links_out\":${index.links[i].len()},\"backlinks_in\":${index.backlinks[i].len()}}")
+        }
+        i += 1
+    }
+    let structured = page_array("notes", items, offset, limit)
+    tool_ok(structured, structured)
+}
+
+priv fn page_array(key: str, items: Vec<str>, offset: u64, limit: u64) -> str {
+    let out = "{\"$key\":["
+    let n: u64 = 0
+    let shown: u64 = 0
+    while n < items.len() {
+        if n >= offset && shown < limit {
+            if shown > 0 { out.push(",") }
+            out.push(items[n])
+            shown += 1
+        }
+        n += 1
+    }
+    out.push("],\"total\":${items.len()}}")
+    out
+}
+
+priv fn search_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    let query = field_str(args, "query") ?? ""
+    if query.len() == 0 { return tool_error("query is required") }
+    let mode = field_str(args, "mode") ?? "text"
+    let folder = field_str(args, "folder") ?? ""
+    let tag = field_str(args, "tag") ?? ""
+    let want = if tag.starts_with("#") { std.text.lower(tag[1..tag.len()]) } else { std.text.lower(tag) }
+    let limit = page_limit(args)
+    let hits = vault_core.search_notes(index, query)
+    let items: Vec<str> = []
+    for hit in hits {
+        if mode == "title" && hit.matched != "title" { continue }
+        if folder.len() > 0 && !(hit.rel == folder || hit.rel.starts_with("$folder/")) { continue }
+        if tag.len() > 0 {
+            if vault_core.find_note(index, hit.rel) is .Some(id) {
+                let ok = false
+                let rec = index.notes[id].clone()
+                for t in vault_core.tags_of(rec) {
+                    if std.text.lower(t) == want { ok = true }
+                }
+                if !ok { continue }
+            }
+        }
+        items.push("{\"rel\":${jstr(hit.rel)},\"title\":${jstr(hit.title)},\"matched\":${jstr(hit.matched)}}")
+        if items.len() >= limit { break }
+    }
+    let structured = "{\"hits\":[${join_comma(items)}]}"
+    tool_ok(structured, structured)
+}
+
+priv fn join_comma(items: Vec<str>) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < items.len() {
+        if i > 0 { out.push(",") }
+        out.push(items[i])
+        i += 1
+    }
+    out
+}
+
+priv fn note_aliases(note: vault_core.NoteRec) -> Vec<str> {
+    let front = vault_core.note_frontmatter(note)
+    if front.list("aliases") is .Some(items) { return items }
+    if front.text("aliases") is .Some(text) { return [text] }
+    []
+}
+
+priv fn section_text(source: str, section: str) -> Option<str> {
+    let trimmed = section.trim()
+    if trimmed.len() == 0 { return .None }
+    let start: Option<u64> = if trimmed.byte(0) == 94 {
+        wikilink.block_offset(source, trimmed)
+    } else {
+        wikilink.heading_offset(source, trimmed)
+    }
+    if start is .None { return .None }
+    let from = if start is .Some(at) { at } else { return .None }
+    let heads = wikilink.headings(source)
+    let end = source.len()
+    for head in heads {
+        if head.0 > from {
+            end = head.0
+            break
+        }
+    }
+    .Some(source[from..end].clone())
+}
+
+priv fn read_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    let note = field_str(args, "note") ?? ""
+    if unsafe_note_arg(note) { return tool_error("note path is not inside the vault") }
+    if resolve_note(index, note) is .Some(id) {
+        let rec = index.notes[id].clone()
+        let include = field_bool(args, "include_content", true)
+        let structured = "{\"rel\":${jstr(rec.rel)},\"title\":${jstr(rec.title)},\"locked\":${rec.locked},\"revision\":${index.revision}"
+        if rec.locked {
+            structured.push(",\"tags\":[],\"aliases\":[],\"headings\":[],\"bytes\":0,\"truncated\":false}")
+            return tool_ok("${rec.title}\n${rec.rel}", structured)
+        }
+        let tags = vault_core.tags_of(rec)
+        structured.push(",\"tags\":[")
+        let k: u64 = 0
+        while k < tags.len() {
+            if k > 0 { structured.push(",") }
+            structured.push(jstr(tags[k]))
+            k += 1
+        }
+        structured.push("],\"aliases\":[")
+        let aliases = note_aliases(rec)
+        k = 0
+        while k < aliases.len() {
+            if k > 0 { structured.push(",") }
+            structured.push(jstr(aliases[k]))
+            k += 1
+        }
+        structured.push("],\"headings\":[")
+        let heads = wikilink.headings(rec.source)
+        k = 0
+        while k < heads.len() {
+            if k > 0 { structured.push(",") }
+            structured.push("{\"line\":${vault_core.line_of(rec.source, heads[k].0)},\"text\":${jstr(heads[k].1)}}")
+            k += 1
+        }
+        structured.push("]")
+        let content = rec.source.clone()
+        if field_str(args, "section") is .Some(section) {
+            if section_text(rec.source, section) is .Some(part) {
+                content = part
+            } else {
+                return tool_error("section not found")
+            }
+        }
+        let truncated = false
+        if content.len() > MAX_NOTE_BYTES {
+            content = content[0..MAX_NOTE_BYTES].clone()
+            truncated = true
+        }
+        if include {
+            structured.push(",\"content\":${jstr(content)}")
+        }
+        structured.push(",\"bytes\":${rec.source.len()},\"truncated\":$truncated}")
+        let text = if include { content } else { "${rec.title}\n${rec.rel}" }
+        return tool_ok(text, structured)
+    }
+    tool_error("note not found")
+}
+
+priv fn front_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    let note = field_str(args, "note") ?? ""
+    if unsafe_note_arg(note) { return tool_error("note path is not inside the vault") }
+    if resolve_note(index, note) is .Some(id) {
+        let rec = index.notes[id].clone()
+        if rec.locked {
+            let structured = "{\"rel\":${jstr(rec.rel)},\"has_frontmatter\":false,\"entries\":[],\"locked\":true}"
+            return tool_ok(structured, structured)
+        }
+        let front = vault_core.note_frontmatter(rec)
+        let structured = "{\"rel\":${jstr(rec.rel)},\"has_frontmatter\":${!front.is_empty()},\"entries\":["
+        let entries = front.entries()
+        let i: u64 = 0
+        while i < entries.len() {
+            if i > 0 { structured.push(",") }
+            structured.push("{\"key\":${jstr(entries[i].0)},\"value\":")
+            match entries[i].1 {
+                frontmatter.FrontmatterValue.Text(text) => structured.push(jstr(text)),
+                frontmatter.FrontmatterValue.List(items) => {
+                    structured.push("[")
+                    let k: u64 = 0
+                    while k < items.len() {
+                        if k > 0 { structured.push(",") }
+                        structured.push(jstr(items[k]))
+                        k += 1
+                    }
+                    structured.push("]")
+                },
+            }
+            structured.push("}")
+            i += 1
+        }
+        structured.push("]}")
+        return tool_ok(structured, structured)
+    }
+    tool_error("note not found")
+}
+
+priv fn resolve_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    let target = field_str(args, "target") ?? ""
+    let norm = vault_core.normalise_target(target)
+    let structured = "{\"target\":${jstr(target)},\"normalized\":${jstr(norm)}"
+    if vault_core.resolve_target(index.notes, target) is .Some(id) {
+        structured.push(",\"status\":\"resolved\",\"rel\":${jstr(index.notes[id].rel)}}")
+    } else {
+        structured.push(",\"status\":\"missing\"}")
+    }
+    tool_ok(structured, structured)
+}
+
+priv fn outlinks_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    let note = field_str(args, "note") ?? ""
+    if unsafe_note_arg(note) { return tool_error("note path is not inside the vault") }
+    let include_embeds = field_bool(args, "include_embeds", true)
+    if resolve_note(index, note) is .Some(id) {
+        let items: Vec<str> = []
+        for link in index.outs[id] {
+            if !include_embeds && link.embed { continue }
+            let status = if link.status is .Resolved { "resolved" } else if link.status is .Attachment { "attachment" } else if link.status is .SelfLink { "self" } else { "missing" }
+            let item = "{\"line\":${link.line},\"raw\":${jstr(link.raw_target)},\"status\":${jstr(status)},\"embed\":${link.embed}"
+            if link.resolved is .Some(rel) { item.push(",\"target_rel\":${jstr(rel)}") }
+            item.push("}")
+            items.push(item)
+        }
+        let structured = "{\"rel\":${jstr(index.notes[id].rel)},\"links\":[${join_comma(items)}]}"
+        return tool_ok(structured, structured)
+    }
+    tool_error("note not found")
+}
+
+priv fn backlinks_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    let note = field_str(args, "note") ?? ""
+    if unsafe_note_arg(note) { return tool_error("note path is not inside the vault") }
+    if resolve_note(index, note) is .Some(id) {
+        let items: Vec<str> = []
+        for rec in index.backlink_recs[id] {
+            items.push("{\"from_rel\":${jstr(rec.from_rel)},\"line\":${rec.line},\"raw\":${jstr(rec.raw)},\"embed\":${rec.embed}}")
+        }
+        let structured = "{\"rel\":${jstr(index.notes[id].rel)},\"backlinks\":[${join_comma(items)}]}"
+        return tool_ok(structured, structured)
+    }
+    tool_error("note not found")
+}
+
+priv fn links_tool(handler: McpHandler, args: [u8]) -> str {
+    let index = handler.index
+    let format = field_str(args, "format") ?? "muninn"
+    if format == "json" {
+        let items: Vec<str> = []
+        let i: u64 = 0
+        while i < index.notes.len() {
+            for link in index.outs[i] {
+                let status = if link.status is .Resolved { "resolved" } else if link.status is .Attachment { "attachment" } else if link.status is .SelfLink { "self" } else { "missing" }
+                let to = if link.resolved is .Some(rel) { rel.clone() } else { "missing:${link.raw_target}" }
+                items.push("{\"from\":${jstr(index.notes[i].rel)},\"to\":${jstr(to)},\"status\":${jstr(status)}}")
+            }
+            i += 1
+        }
+        let structured = "{\"edges\":[${join_comma(items)}]}"
+        return tool_ok(structured, structured)
+    }
+    let text = handler.links_text.clone()
+    let structured = "{\"text\":${jstr(text)}}"
+    tool_ok(text, structured)
+}
+
+priv fn orphans_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    let kind = field_str(args, "kind") ?? "isolated"
+    if !vault_core.valid_orphan_kind(kind) { return tool_error("unknown orphans kind") }
+    let notes = vault_core.find_orphans(index, kind)
+    let quoted: Vec<str> = []
+    for rel in notes { quoted.push(jstr(rel)) }
+    let structured = page_array("notes", quoted, field_u64(args, "offset", 0), page_limit(args))
+    tool_ok(structured, structured)
+}
+
+priv fn tags_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    let prefix = std.text.lower(field_str(args, "prefix") ?? "")
+    let limit = page_limit(args)
+    let items: Vec<str> = []
+    for tag in vault_core.list_tags(index) {
+        if prefix.len() > 0 && !std.text.lower(tag.tag).starts_with(prefix) { continue }
+        items.push("{\"tag\":${jstr(tag.tag)},\"count\":${tag.count}}")
+        if items.len() >= limit { break }
+    }
+    let structured = "{\"tags\":[${join_comma(items)}]}"
+    tool_ok(structured, structured)
+}
+
+priv fn tagged_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    let tag = field_str(args, "tag") ?? ""
+    if tag.len() == 0 { return tool_error("tag is required") }
+    let nested = field_bool(args, "nested", false)
+    let notes = vault_core.notes_by_tag(index, tag, nested)
+    let items: Vec<str> = []
+    for rel in notes { items.push(jstr(rel)) }
+    let structured = "{\"tag\":${jstr(tag)},\"notes\":[${join_comma(items)}]}"
+    tool_ok(structured, structured)
+}
+
+priv fn lint_tool(handler: McpHandler, args: [u8]) -> str {
+    let fragments = field_bool(args, "check_fragments", true)
+    let structured = if fragments { handler.lint_json.trim().clone() } else { handler.lint_json_no_fragments.trim().clone() }
+    if structured.contains("\n") { return tool_error("lint report was not compact JSON") }
+    tool_ok(structured, structured)
+}

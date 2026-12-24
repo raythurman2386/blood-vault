@@ -73,3 +73,59 @@ jobs:
           ./vault --version
           ./vault --help >/dev/null
           ./vault-mcp --version
+          ./vault scan fixtures/edge_cases >/dev/null
+          ./vault links fixtures/edge_cases >/dev/null
+          ./vault tags fixtures/edge_cases >/dev/null
+          ./vault search fixtures/edge_cases orchard >/dev/null
+          ./vault orphans fixtures/edge_cases >/dev/null
+          ./vault lint fixtures/edge_cases >/dev/null || test $? -eq 1
+          ./vault-mcp --version
+
+      - name: MCP smoke
+        run: |
+          python3 - <<'PY'
+          import json, subprocess, sys
+          proc = subprocess.Popen(
+              ["./vault-mcp", "--vault", "fixtures/edge_cases"],
+              stdin=subprocess.PIPE,
+              stdout=subprocess.PIPE,
+              stderr=subprocess.PIPE,
+              text=True,
+          )
+          def rpc(obj):
+              proc.stdin.write(json.dumps(obj) + "\n")
+              proc.stdin.flush()
+              if "id" not in obj:
+                  return None
+              line = proc.stdout.readline()
+              if not line:
+                  raise SystemExit("no MCP response")
+              return json.loads(line)
+          init = rpc({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}})
+          assert init["result"]["protocolVersion"] == "2025-11-25", init
+          rpc({"jsonrpc":"2.0","method":"notifications/initialized"})
+          listed = rpc({"jsonrpc":"2.0","id":2,"method":"tools/list"})
+          names = [t["name"] for t in listed["result"]["tools"]]
+          for need in ["search_notes","get_backlinks","read_note","vault_stats"]:
+              assert need in names, names
+          search = rpc({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_notes","arguments":{"query":"orchard"}}})
+          assert "Search Body.md" in json.dumps(search), search
+          backs = rpc({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_backlinks","arguments":{"note":"Home"}}})
+          assert "Target.md" in json.dumps(backs), backs
+          locked = rpc({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"read_note","arguments":{"note":"Locked"}}})
+          blob = json.dumps(locked)
+          assert "Locked.md" in blob and "LOCKEDBODYSECRET" not in blob, locked
+          orphans = rpc({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"find_orphans","arguments":{}}})
+          assert "Isolated.md" in json.dumps(orphans), orphans
+          lint = rpc({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"lint_vault","arguments":{}}})
+          lint_blob = json.dumps(lint)
+          assert "ZLOCKEDLINK" not in lint_blob and "LOCKEDLINKBODYSECRET" not in lint_blob, lint
+          proc.stdin.close()
+          proc.wait(timeout=10)
+          print("mcp smoke ok")
+          PY
+
+      - name: MCP client smoke
+        run: |
+          python3 -m pip install --user 'mcp==2.4.1'
+          python3 scripts/mcp_client_smoke.py ./vault-mcp fixtures/edge_cases

@@ -1,0 +1,238 @@
+//! Muninn `note_tags`: frontmatter `tags`/`tag`, then body `#tags`.
+//!
+//! A scalar is split on commas and whitespace; a list item is one tag; a leading `#` is
+//! stripped. Body tags need `#` at line start or after whitespace, outside fences and inline
+//! code. Tag characters are alphanumeric plus `_`, `-` and `/`. All-digit tags are rejected.
+//! Unique by lowercase key; the first spelling is kept.
+
+namespace vault_core
+
+priv fn utf8_len(b: u8) -> u64 {
+    if b < 0x80 { 1 } else if b < 0xE0 { 2 } else if b < 0xF0 { 3 } else { 4 }
+}
+
+priv fn is_ascii_alnum(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+priv fn is_ws_byte(b: u8) -> bool {
+    b == 9 || b == 10 || b == 11 || b == 12 || b == 13 || b == 32
+}
+
+/// Characters allowed in a tag after `#`.
+pub fn is_tag_char_at(s: str, at: u64) -> (bool, u64) {
+    if at >= s.len() { return (false, 0) }
+    let b = s.byte(at)
+    if b < 0x80 {
+        let ok = is_ascii_alnum(b) || b == 95 || b == 45 || b == 47
+        return (ok, 1)
+    }
+    let w = utf8_len(b)
+    let d = std.text.decode_char(s, at)
+    let cp = d.c
+    let ws = cp == 0x09 || cp == 0x0A || cp == 0x0B || cp == 0x0C || cp == 0x0D || cp == 0x20
+        || cp == 0x85 || cp == 0xA0 || cp == 0x1680
+        || (cp >= 0x2000 && cp <= 0x200A)
+        || cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000
+    let punct = cp == 0x21 || cp == 0x22 || cp == 0x23 || cp == 0x24 || cp == 0x25
+        || cp == 0x26 || cp == 0x27 || cp == 0x28 || cp == 0x29 || cp == 0x2A || cp == 0x2B
+        || cp == 0x2C || cp == 0x2E || cp == 0x3A || cp == 0x3B || cp == 0x3C || cp == 0x3D
+        || cp == 0x3E || cp == 0x3F || cp == 0x40 || cp == 0x5B || cp == 0x5C || cp == 0x5D
+        || cp == 0x5E || cp == 0x60 || cp == 0x7B || cp == 0x7C || cp == 0x7D || cp == 0x7E
+    ( !ws && !punct, w )
+}
+
+priv fn is_digit_scalar(s: str, at: u64) -> (bool, u64) {
+    if at >= s.len() { return (false, 0) }
+    let b = s.byte(at)
+    if b < 0x80 { return (b >= 48 && b <= 57, 1) }
+    let d = std.text.decode_char(s, at)
+    let cp = d.c
+    let digit = (cp >= 0x30 && cp <= 0x39)
+        || (cp >= 0x0660 && cp <= 0x0669)
+        || (cp >= 0x06F0 && cp <= 0x06F9)
+        || (cp >= 0x0966 && cp <= 0x096F)
+    (digit, d.len)
+}
+
+/// True when `tag` is a valid tag body.
+pub fn is_tag_text(tag: str) -> bool {
+    if tag.len() == 0 { return false }
+    let i: u64 = 0
+    let all_digits = true
+    while i < tag.len() {
+        let ch = is_tag_char_at(tag, i)
+        if !ch.0 { return false }
+        let dg = is_digit_scalar(tag, i)
+        if !dg.0 { all_digits = false }
+        i += ch.1
+    }
+    !all_digits
+}
+
+priv fn marker_run(line: str, marker: u8) -> u64 {
+    let count: u64 = 0
+    while count < line.len() && line.byte(count) == marker { count += 1 }
+    count
+}
+
+priv fn fence_open(line: str) -> Option<(u8, u64)> {
+    let trimmed = line.trim_start()
+    if trimmed.len() == 0 { return .None }
+    let marker = trimmed.byte(0)
+    if marker != 96 && marker != 126 { return .None }
+    let run = marker_run(trimmed, marker)
+    if run >= 3 { .Some((marker, run)) } else { .None }
+}
+
+priv fn fence_step(fence: Option<(u8, u64)>, line: str) -> Option<(u8, u64)> {
+    let trimmed = line.trim_start()
+    if fence is .Some(pair) {
+        let marker = pair.0
+        let run = pair.1
+        let count = marker_run(trimmed, marker)
+        if count >= run && trimmed[run..trimmed.len()].trim().len() == 0 {
+            .None
+        } else {
+            fence
+        }
+    } else if fence_open(line) is .Some(opened) {
+        .Some(opened)
+    } else {
+        .None
+    }
+}
+
+priv fn find_run(hay: str, from: u64, marker: u8, run: u64) -> Option<u64> {
+    let i = from
+    while i < hay.len() {
+        if hay.byte(i) == marker {
+            let start = i
+            while i < hay.len() && hay.byte(i) == marker { i += 1 }
+            if i - start == run { return .Some(start) }
+        } else {
+            i += 1
+        }
+    }
+    .None
+}
+
+priv fn push_tag(mut tags: Vec<str>, mut seen: Map<str, bool>, raw: str) {
+    let tag = if raw.starts_with("#") { raw[1..raw.len()].clone() } else { raw.clone() }
+    if !is_tag_text(tag) { return }
+    let key = std.text.lower(tag)
+    if seen.lookup_str(key) is .None {
+        seen.insert(key, true)
+        tags.push(tag)
+    }
+}
+
+priv fn split_scalar_tags(value: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = ""
+    let i: u64 = 0
+    while i < value.len() {
+        let b = value.byte(i)
+        if b == 44 || is_ws_byte(b) {
+            if cur.len() > 0 { out.push(cur.clone()); cur.clear() }
+            i += 1
+        } else {
+            let w = utf8_len(b)
+            cur.push(value[i..i + w].clone())
+            i += w
+        }
+    }
+    if cur.len() > 0 { out.push(cur) }
+    out
+}
+
+priv fn scan_body_tags(body: str, mut tags: Vec<str>, mut seen: Map<str, bool>) {
+    let fence: Option<(u8, u64)> = .None
+    let pos: u64 = 0
+    while pos < body.len() {
+        let nl = body.len()
+        let i = pos
+        while i < body.len() {
+            if body.byte(i) == 10 { nl = i; break }
+            i += 1
+        }
+        let content_end = if nl > pos && body.byte(nl - 1) == 13 { nl - 1 } else { nl }
+        let line = body[pos..content_end].clone()
+        let next = if nl < body.len() { nl + 1 } else { body.len() }
+        if fence is .None && fence_open(line) is .None {
+            scan_line_tags(line, mut tags, mut seen)
+        }
+        fence = fence_step(fence, line)
+        pos = next
+    }
+}
+
+priv fn scan_line_tags(line: str, mut tags: Vec<str>, mut seen: Map<str, bool>) {
+    let i: u64 = 0
+    let before_ws = true
+    while i < line.len() {
+        let b = line.byte(i)
+        if b == 96 {
+            let run = marker_run(line[i..line.len()], 96)
+            let after = i + run
+            if find_run(line, after, 96, run) is .Some(at) {
+                i = at + run
+                before_ws = false
+                continue
+            } else {
+                i += run
+                before_ws = false
+                continue
+            }
+        }
+        if b == 35 && before_ws {
+            let start = i + 1
+            let end = start
+            while end < line.len() {
+                let ch = is_tag_char_at(line, end)
+                if !ch.0 { break }
+                end += ch.1
+            }
+            let tag = line[start..end].clone()
+            push_tag(mut tags, mut seen, tag)
+            i = end
+            before_ws = false
+            continue
+        }
+        before_ws = is_ws_byte(b)
+        i += utf8_len(b)
+    }
+}
+
+/// Tags of one note source, Muninn order.
+pub fn note_tags(source: str) -> Vec<str> {
+    let tags: Vec<str> = []
+    let seen: Map<str, bool> = Map.new<str, bool>()
+    let front = frontmatter.parse(source)
+    for key in ["tags", "tag"] {
+        if front.get(key) is .Some(value) {
+            match value {
+                frontmatter.FrontmatterValue.Text(text) => {
+                    for item in split_scalar_tags(text) {
+                        push_tag(mut tags, mut seen, item)
+                    }
+                },
+                frontmatter.FrontmatterValue.List(items) => {
+                    for item in items {
+                        push_tag(mut tags, mut seen, item)
+                    }
+                },
+            }
+        }
+    }
+    let start = front.body_start()
+    let body = if start <= source.len() { source[start..source.len()] } else { "" }
+    let body2 = if body.starts_with("\u{feff}") { body[3..body.len()].clone() } else { body.clone() }
+    scan_body_tags(body2, mut tags, mut seen)
+    tags
+}
+
+/// Tags of an indexed note. Locked notes have none.
+pub fn tags_of(note: NoteRec) -> Vec<str> {
+    if note.locked { [] } else { note_tags(note.source) }
+}
