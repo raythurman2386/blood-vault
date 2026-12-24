@@ -67,7 +67,9 @@ The server speaks newline-delimited JSON-RPC on stdio for protocol versions `202
 `2025-11-25`. A reload after a vault change walks the vault once and reads each note once,
 then builds the index, list-links and lint from that scan. `vault_stats` and `list_notes`
 answer from the in-memory index. Every response is exactly one line of JSON. A stdin line over 1 MiB, or a line
-that is not UTF-8, gets exactly one parse error (`-32700`, id `null`). The rest of an oversize
+that is not UTF-8, gets exactly one parse error (`-32700`, id `null`). A truly empty line
+between messages is ignored. A non-empty line that is only whitespace is invalid JSON, so it
+gets the same single parse error and the next request is still served. The rest of an oversize
 line is discarded through the next newline, and the server keeps serving.
 Tools are read-only: `vault_stats`, `list_notes`, `search_notes`, `read_note`,
 `get_frontmatter`, `resolve_link`, `get_outlinks`, `get_backlinks`, `list_links`,

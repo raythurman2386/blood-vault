@@ -9,6 +9,15 @@ pub fn parse_error_frame() -> str {
     "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}"
 }
 
+/// Empty lines are ignored. A non-empty whitespace-only line is a parse error.
+pub fn stdin_line_blank(payload: str) -> bool {
+    payload.len() == 0
+}
+
+pub fn stdin_line_whitespace_only(payload: str) -> bool {
+    payload.len() > 0 && payload.trim().len() == 0
+}
+
 pub fn usage_text() -> str {
     "vault-mcp — read-only stdio MCP server for a Muninn vault\n\nUsage:\n  vault-mcp --vault PATH\n  vault-mcp --help\n  vault-mcp --version\n"
 }
@@ -92,7 +101,12 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
                     continue
                 },
             }
-            if payload.trim().len() == 0 { continue }
+            if stdin_line_blank(payload) { continue }
+            if stdin_line_whitespace_only(payload) {
+                let reply = "${parse_error_frame()}\n"
+                if !write_out(reply) { return 1 }
+                continue
+            }
             let current = server.into_handler()
             let refreshed = try {
                 refresh_handler(current)?
