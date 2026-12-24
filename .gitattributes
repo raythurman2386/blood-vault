@@ -1,0 +1,4 @@
+* text=auto eol=lf
+fixtures/edge_cases/Bad.md binary
+fixtures/edge_cases/Bom.md binary
+fixtures/edge_cases/Crlf.md binary

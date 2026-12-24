@@ -1,0 +1,17 @@
+/// `vault_core`: read-only Muninn vault index. Scan, resolve, links, tags, search, orphans
+/// and a lint adapter. Reads only through `std.sys.Fs`; never writes a vault.
+///
+/// `wikilink` and `frontmatter` are Git tag dependencies. `muninn-vault-lint` is a workspace
+/// member checked out at tag v0.1.1: Blood refuses to fetch a package whose published name
+/// contains a hyphen, so the tagged tree is pinned as a submodule instead of a `.Git` dep.
+Package {
+    name: "vault_core"
+    version: "0.1.0"
+    src: "."
+    deps: [
+        Dep { name: "wikilink", source: .Git { url: "https://github.com/raythurman2386/blood-wikilink.git", tag: "v0.1.0" } }
+        Dep { name: "frontmatter", source: .Git { url: "https://github.com/raythurman2386/blood-frontmatter.git", tag: "v0.1.0" } }
+        Dep { name: "muninn-vault-lint" }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

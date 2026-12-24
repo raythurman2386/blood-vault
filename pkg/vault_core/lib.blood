@@ -1,0 +1,26 @@
+//! Read-only vault toolkit core. M1 exposes the package identity; later milestones add scan,
+//! resolution, tags, search and lint.
+
+namespace vault_core
+
+/// Package version reported by the CLI and MCP server.
+pub const VERSION: str = "0.1.0"
+
+/// Human-readable package name.
+pub fn name() -> str {
+    "vault_core"
+}
+
+test "package identity" {
+    assert name() == "vault_core"
+    assert VERSION == "0.1.0"
+}
+
+test "pinned dependencies are reachable" {
+    let links = wikilink.parse_links("see [[Target]]")
+    assert links.len() == 1
+    assert links[0].target == "Target"
+    let front = frontmatter.parse("---\ntitle: Home\n---\nbody\n")
+    assert front.text("title") is .Some(_)
+    assert muninn_vault_lint.VERSION == "0.1.1"
+}

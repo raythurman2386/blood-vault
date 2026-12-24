@@ -1,0 +1,8 @@
+/// `vault_mcp`: read-only stdio MCP server stub. The protocol loop lands in M5.
+Package {
+    name: "vault_mcp"
+    version: "0.1.0"
+    src: "."
+    entry: "vault_mcp.main"
+    deps: [Dep { name: "vault_core" }]
+}
