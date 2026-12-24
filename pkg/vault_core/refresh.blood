@@ -1,19 +1,37 @@
-//! Stat-based vault fingerprint. Refresh never writes inside the vault.
+//! Stat- and content-based vault fingerprint. Refresh never writes inside the vault.
 
 namespace vault_core
 
-priv fn append_meta(mut out: str, rel: str, size: u64, mtime_ns: i64, ctime_ns: i64, inode: u64, inode_hi: u64) {
+@overflow(wrap)
+priv fn hash_bytes(bytes: Vec<u8>) -> u64 {
+    let h: u64 = 14695981039346656037
+    for b in bytes {
+        h = h ^ b.to_u64()
+        h = h * 1099511628211
+    }
+    h
+}
+
+priv fn file_hash(path: str) -> u64 needs { std.sys.Fs } {
+    try {
+        hash_bytes(std.sys.Fs.read(path)?)
+    } catch {
+        std.sys.IoError { .. } => 0,
+    }
+}
+
+priv fn append_meta(mut out: str, rel: str, size: u64, mtime_ns: i64, inode: u64, inode_hi: u64, content: u64) {
     out.push(rel)
     out.push(":")
     out.push_u64(size)
     out.push(":")
     out.push_i64(mtime_ns)
     out.push(":")
-    out.push_i64(ctime_ns)
-    out.push(":")
     out.push_u64(inode)
     out.push(":")
     out.push_u64(inode_hi)
+    out.push(":")
+    out.push_u64(content)
     out.push(";")
 }
 
@@ -21,7 +39,7 @@ priv fn append_stat(mut out: str, root: str, rel: str) needs { std.sys.Fs } {
     let path = std.path.join(root, rel)
     try {
         let st = std.sys.Fs.stat(path)?
-        append_meta(mut out, rel, st.len, st.modified.ns, st.changed.ns, st.inode, st.inode_hi)
+        append_meta(mut out, rel, st.len, st.modified.ns, st.inode, st.inode_hi, file_hash(path))
     } catch {
         std.sys.IoError { .. } => {
             out.push(rel)
@@ -30,12 +48,14 @@ priv fn append_stat(mut out: str, root: str, rel: str) needs { std.sys.Fs } {
     }
 }
 
-/// Fingerprint of visible notes and attachments: path, size, mtime, ctime and inode.
+/// Fingerprint of visible notes and attachments: path, size, mtime, inode and content hash.
+/// A chmod that leaves content, size, mtime and inode unchanged does not change the fingerprint.
 pub fn vault_fingerprint(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let scan = scan_vault(root)?
     let out = ""
     for note in scan.notes {
-        append_meta(mut out, note.rel, note.size, note.mtime_ns, note.ctime_ns, note.inode, note.inode_hi)
+        let path = std.path.join(root, note.rel)
+        append_meta(mut out, note.rel, note.size, note.mtime_ns, note.inode, note.inode_hi, file_hash(path))
     }
     out.push("attachments:")
     for rel in scan.attachments {

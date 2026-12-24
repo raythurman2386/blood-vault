@@ -27,3 +27,21 @@ test "fingerprint changes after a same-size edit with mtime restored" {
         assert before != after
     }
 }
+
+test "atomic replace changes the fingerprint" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vault-replace")?
+        defer { let _ = tmp.close_quiet() }
+        let note = tmp.join("Home.md")?
+        std.sys.write_text(note, "# Home\naaaa\n")?
+        let before = vault_fingerprint(tmp.path())?
+        let before_stat = std.sys.Fs.stat(note)?
+        std.sys.Fs.write_atomic(note, std.bytes.of_str("# Home\naaaa\n"))?
+        std.sys.Fs.set_times(note, .Omit, .At { value: before_stat.modified })?
+        let after_stat = std.sys.Fs.stat(note)?
+        assert after_stat.len == before_stat.len
+        assert after_stat.modified.ns == before_stat.modified.ns
+        let after = vault_fingerprint(tmp.path())?
+        assert before != after
+    }
+}
