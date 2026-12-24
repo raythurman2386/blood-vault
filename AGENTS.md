@@ -14,4 +14,5 @@ Blood `0.0.22`.
 - Muninn rules only: no frontmatter aliases, no Markdown-link internal links, no `.obsidian`
   excluded-files handling.
 - Run `blood check`, `blood test .`, and `blood lint <pkg>` after edits.
+- End-to-end proof is in `.cursor/skills/verify/SKILL.md`.
 - `blood guide` covers syntax; `blood guide std` lists stdlib signatures.
