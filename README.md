@@ -1,5 +1,91 @@
 # blood-vault
 
-Pure-Blood, read-only toolkit for Muninn and Obsidian vaults: scan, link resolution, backlinks, tags, search, orphans, lint, a CLI and a stdio MCP server for coding agents.
+Pure-Blood, read-only toolkit for Muninn vaults: scan, link resolution, backlinks, tags,
+search, orphans, lint, a CLI, and a stdio MCP server for coding agents.
 
-Work in progress. The build plan is in [docs/BRIEF.md](docs/BRIEF.md).
+The compiler pin is Blood `0.0.22`. The toolkit never writes inside a vault, including caches.
+
+## Dependencies
+
+This workspace depends on these packages and does not vendor copies of their source:
+
+- [`wikilink` v0.1.0](https://github.com/raythurman2386/blood-wikilink) — wikilink parsing, by Git tag
+- [`frontmatter` v0.1.0](https://github.com/raythurman2386/blood-frontmatter) — flat frontmatter, by Git tag
+- [`muninn-vault-lint` v0.1.1](https://github.com/raythurman2386/muninn-vault-lint) — lint and
+  `list_links`. Blood cannot fetch a package whose published name contains a hyphen, so this
+  tag is pinned as the `third_party/muninn-vault-lint` submodule.
+
+## Build
+
+```sh
+git submodule update --init
+blood pkg fetch
+blood check
+blood test .
+blood build vault_cli.main -o vault
+blood build vault_mcp.main -o vault-mcp
+```
+
+## CLI
+
+```sh
+vault scan fixtures/edge_cases
+vault list fixtures/edge_cases
+vault search fixtures/edge_cases orchard
+vault read fixtures/edge_cases Home
+vault resolve fixtures/edge_cases Target
+vault outlinks fixtures/edge_cases Home
+vault backlinks fixtures/edge_cases Home
+vault links fixtures/edge_cases
+vault orphans fixtures/edge_cases --kind isolated
+vault tags fixtures/edge_cases
+vault tagged fixtures/edge_cases work
+vault lint fixtures/edge_cases
+```
+
+`vault links` matches `muninn --list-links` except that a locked note contributes no outgoing
+lines. `vault lint` uses muninn-vault-lint, then drops findings whose referrer is a locked
+note. Exit codes: 0 clean, 1 lint problems, 2 usage or read error. An unknown
+`vault orphans --kind` is a usage error.
+
+## MCP server
+
+```sh
+vault-mcp --vault fixtures/edge_cases
+```
+
+The server speaks newline-delimited JSON-RPC on stdio for protocol versions `2025-06-18` and
+`2025-11-25`. Every response is exactly one line of JSON. A stdin line over 1 MiB, or a line
+that is not UTF-8, gets a parse error (`-32700`, id `null`) and the server keeps serving.
+Tools are read-only: `vault_stats`, `list_notes`, `search_notes`, `read_note`,
+`get_frontmatter`, `resolve_link`, `get_outlinks`, `get_backlinks`, `list_links`,
+`find_orphans`, `list_tags`, `notes_by_tag`, `lint_vault`. `read_note` accepts `section` and
+returns frontmatter `aliases` as display metadata only.
+
+Example client config:
+
+```json
+{
+  "mcpServers": {
+    "blood-vault": {
+      "command": "vault-mcp",
+      "args": ["--vault", "/path/to/vault"]
+    }
+  }
+}
+```
+
+## Muninn compatibility
+
+v1 follows Muninn rules only:
+
+- `.md` notes, skip dot files/folders and symlinks, at most 12 folder levels
+- path links before titles; smallest `rel` wins on duplicate titles
+- no frontmatter alias resolution, no Markdown-link internal links, no `.obsidian` excluded-files handling
+- locked notes (`MUNINN-NOTE-LOCK v<digits>`) expose title and path only; lint and MCP
+  `lint_vault` drop line-based findings whose referrer is locked, while duplicate-title
+  groups may still name that path
+
+## License
+
+MIT. See [LICENSE](LICENSE). Copyright (c) 2026 Muninn contributors.

@@ -1,0 +1,118 @@
+//! stdio MCP server. Stdout carries protocol frames only; logs go to stderr.
+
+namespace vault_mcp
+
+pub const VERSION: str = "0.1.0"
+
+/// JSON-RPC parse error used when a stdin line cannot be read as a frame.
+pub fn parse_error_frame() -> str {
+    "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"},\"id\":null}"
+}
+
+pub fn usage_text() -> str {
+    "vault-mcp — read-only stdio MCP server for a Muninn vault\n\nUsage:\n  vault-mcp --vault PATH\n  vault-mcp --help\n  vault-mcp --version\n"
+}
+
+priv fn write_out(text: str) -> bool needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn parse_vault(args: Vec<str>) -> str {
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "--vault" && i + 1 < args.len() { return args[i + 1].clone() }
+        if args[i].starts_with("--vault=") {
+            return args[i][8..args[i].len()].clone()
+        }
+        i += 1
+    }
+    ""
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() == 0 {
+        let _ = write_out(usage_text())
+        return 2
+    }
+    if args[0] == "-h" || args[0] == "--help" {
+        if write_out(usage_text()) { return 0 } else { return 1 }
+    }
+    if args[0] == "-V" || args[0] == "--version" {
+        if write_out("vault-mcp $VERSION\n") { return 0 } else { return 1 }
+    }
+    let vault = parse_vault(args)
+    if vault.len() == 0 {
+        std.sys.Stdio.eprintln("error: --vault PATH is required")
+        return 2
+    }
+    let handler = try {
+        load_handler(vault)?
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: could not read vault '$vault'")
+            return 2
+        },
+    }
+    let server = jsonrpc.Server.new<McpHandler>(handler)
+    let reader = std.io.StdinLineReader.new(std.io.Options.default())
+    loop {
+        let line = try {
+            reader.next_line_bytes()?
+        } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("error: stdin read failed")
+                return 2
+            },
+            std.io.TooLong { .. } => {
+                let frame = "${parse_error_frame()}\n"
+                if !write_out(frame) { return 1 }
+                reader = std.io.StdinLineReader.new(std.io.Options.default())
+                continue
+            },
+        }
+        if line is .None { break }
+        if line is .Some(bytes) {
+            let payload = try {
+                std.text.from_utf8(bytes)?
+            } catch {
+                std.Malformed { .. } => {
+                    let frame = "${parse_error_frame()}\n"
+                    if !write_out(frame) { return 1 }
+                    continue
+                },
+            }
+            if payload.trim().len() == 0 { continue }
+            let current = server.into_handler()
+            let refreshed = try {
+                refresh_handler(current)?
+            } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("error: vault refresh failed")
+                    return 2
+                },
+            }
+            server = jsonrpc.Server.new<McpHandler>(refreshed)
+            if server.handle_str(payload) is .Some(reply) {
+                if reply.contains("\n") {
+                    std.sys.Stdio.eprintln("error: MCP response was not a single line")
+                    return 1
+                }
+                let frame = "$reply\n"
+                if !write_out(frame) { return 1 }
+            }
+        }
+    }
+    0
+}
+
+test "mcp version matches core" {
+    assert VERSION == vault_core.VERSION
+    assert usage_text().contains("--vault")
+    assert parse_error_frame().contains("-32700")
+}

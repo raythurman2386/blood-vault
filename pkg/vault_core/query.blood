@@ -1,0 +1,168 @@
+//! Search, orphans, tags index, stats, and note lookup helpers.
+
+namespace vault_core
+
+/// One search hit.
+@derive(std.Eq, std.Show)
+pub struct SearchHit {
+    pub rel: str
+    pub title: str
+    pub matched: str
+}
+
+/// Tag with note count.
+@derive(std.Eq, std.Show)
+pub struct TagCount {
+    pub tag: str
+    pub count: u64
+}
+
+/// Vault statistics.
+@derive(std.Eq, std.Show, std.Json)
+pub struct Stats {
+    pub notes: u64
+    pub links: u64
+    pub resolved_links: u64
+    pub broken_links: u64
+    pub attachments: u64
+    pub tags: u64
+    pub orphans: u64
+    pub skipped: u64
+    pub locked: u64
+}
+
+/// Search notes by case-insensitive substring on title or body. Title hits rank first.
+pub fn search_notes(index: VaultIndex, query: str) -> Vec<SearchHit> {
+    let q = std.text.lower(query.trim())
+    let hits: Vec<(u64, SearchHit)> = []
+    let i: u64 = 0
+    while i < index.notes.len() {
+        let note = index.notes[i].clone()
+        let title_hit = q.len() == 0 || std.text.lower(note.title).contains(q)
+        let body_hit = if note.locked { false } else { q.len() > 0 && std.text.lower(note.source).contains(q) }
+        if title_hit || body_hit {
+            let matched = if title_hit { "title" } else { "body" }
+            hits.push((i, SearchHit { rel: note.rel.clone(), title: note.title.clone(), matched: matched.clone() }))
+        }
+        i += 1
+    }
+    hits.sort_by(|a: (u64, SearchHit), b: (u64, SearchHit)| -> std.Ordering {
+        let na = index.notes[a.0].clone()
+        let nb = index.notes[b.0].clone()
+        let a_title = q.len() == 0 || std.text.lower(na.title).contains(q)
+        let b_title = q.len() == 0 || std.text.lower(nb.title).contains(q)
+        if a_title != b_title {
+            if a_title { .Less } else { .Greater }
+        } else {
+            let c = cmp_ci(na.title, nb.title)
+            if !(c is .Equal) { c } else { cmp_ci(na.rel, nb.rel) }
+        }
+    })
+    let out: Vec<SearchHit> = []
+    for hit in hits { out.push(hit.1.clone()) }
+    out
+}
+
+/// Orphan notes of `kind`: isolated, no_backlinks, or dead_end.
+pub fn find_orphans(index: VaultIndex, kind: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < index.notes.len() {
+        let ins = index.backlinks[i].len()
+        let outs = index.links[i].len()
+        let keep = if kind == "no_backlinks" {
+            ins == 0
+        } else if kind == "dead_end" {
+            outs == 0
+        } else {
+            ins == 0 && outs == 0
+        }
+        if keep { out.push(index.notes[i].rel.clone()) }
+        i += 1
+    }
+    out
+}
+
+/// Vault tags with counts, sorted by lowercase key.
+pub fn list_tags(index: VaultIndex) -> Vec<TagCount> {
+    let keys: Vec<str> = []
+    let display: Map<str, str> = Map.new<str, str>()
+    let counts: Map<str, u64> = Map.new<str, u64>()
+    let i: u64 = 0
+    while i < index.notes.len() {
+        for tag in tags_of(index.notes[i]) {
+            let key = std.text.lower(tag)
+            if counts.lookup_str(key) is .Some(n) {
+                counts.insert(key.clone(), n + 1)
+            } else {
+                keys.push(key.clone())
+                display.insert(key.clone(), tag.clone())
+                counts.insert(key.clone(), 1)
+            }
+        }
+        i += 1
+    }
+    keys.sort_by(|a: str, b: str| -> std.Ordering { a.cmp(b) })
+    let out: Vec<TagCount> = []
+    for key in keys {
+        let tag = if display.lookup_str(key) is .Some(t) { t } else { key.clone() }
+        let count = if counts.lookup_str(key) is .Some(n) { n } else { 0 }
+        out.push(TagCount { tag, count })
+    }
+    out
+}
+
+/// Notes carrying `tag`, optionally including nested `tag/...`.
+pub fn notes_by_tag(index: VaultIndex, tag: str, nested: bool) -> Vec<str> {
+    let want = if tag.starts_with("#") { std.text.lower(tag[1..tag.len()]) } else { std.text.lower(tag) }
+    let prefix = "$want/"
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < index.notes.len() {
+        let hit = false
+        for t in tags_of(index.notes[i]) {
+            let key = std.text.lower(t)
+            if key == want || (nested && key.starts_with(prefix)) { hit = true }
+        }
+        if hit { out.push(index.notes[i].rel.clone()) }
+        i += 1
+    }
+    out
+}
+
+/// Compute vault stats from an index.
+pub fn vault_stats(index: VaultIndex) -> Stats {
+    let links: u64 = 0
+    let resolved: u64 = 0
+    let broken: u64 = 0
+    let locked: u64 = 0
+    let i: u64 = 0
+    while i < index.notes.len() {
+        if index.notes[i].locked { locked += 1 }
+        for link in index.outs[i] {
+            links += 1
+            if link.status is .Resolved || link.status is .SelfLink || link.status is .Attachment {
+                resolved += 1
+            } else {
+                broken += 1
+            }
+        }
+        i += 1
+    }
+    Stats {
+        notes: index.notes.len(),
+        links,
+        resolved_links: resolved,
+        broken_links: broken,
+        attachments: index.attachments.len(),
+        tags: list_tags(index).len(),
+        orphans: find_orphans(index, "isolated").len(),
+        skipped: index.skipped,
+        locked,
+    }
+}
+
+/// Readable body of a note, or `.None` when locked.
+pub fn readable_source(note: NoteRec) -> Option<str> {
+    if note.locked { .None } else { .Some(note.source.clone()) }
+}

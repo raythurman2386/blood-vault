@@ -1,0 +1,8 @@
+/// `vault_cli`: read-only `vault` command for a Muninn Markdown vault.
+Package {
+    name: "vault_cli"
+    version: "0.1.0"
+    src: "."
+    entry: "vault_cli.main"
+    deps: [Dep { name: "vault_core" }]
+}
