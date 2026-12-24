@@ -39,7 +39,8 @@ def rewrite_same_stat(path: Path, text: str) -> None:
     time.sleep(0.02)
     path.write_text(padded(text), encoding="utf-8")
     os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
-    wait_for_ctime(path, before.st_ctime_ns)
+    if os.name != "nt":
+        wait_for_ctime(path, before.st_ctime_ns)
     after = path.stat()
     if after.st_size != before.st_size or after.st_mtime_ns != before.st_mtime_ns:
         raise SystemExit("rewrite did not keep size and mtime")
