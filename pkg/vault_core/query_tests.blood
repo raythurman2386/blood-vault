@@ -76,6 +76,25 @@ test "lint adapter matches muninn-vault-lint JSON" {
     }
 }
 
+test "lint and stats link totals ignore locked note bodies" {
+    provide { std.sys.Host } {
+        let root = query_fixture_root()?
+        let ours = lint_vault(root, true)?
+        let theirs = muninn_vault_lint.lint_vault(root, muninn_vault_lint.Options {})?
+        let stats = vault_stats(open_index(root)?)
+        assert theirs.links == 28
+        assert ours.links == 27
+        assert stats.links == 27
+        assert ours.links == stats.links
+        assert lint_text(ours).contains("links: 27")
+        assert lint_json(ours).contains("\"links\": 27")
+        assert ours.broken_links.len() == 4
+        assert theirs.broken_links.len() == 5
+        assert ours.broken_fragments.len() == 0
+        assert lint_text(ours).contains("ZLOCKEDLINK") == false
+    }
+}
+
 test "unknown orphan kind is rejected by the validator" {
     assert valid_orphan_kind("isolated")
     assert valid_orphan_kind("no_backlinks")
