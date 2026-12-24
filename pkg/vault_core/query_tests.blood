@@ -30,6 +30,16 @@ test "issue and range refs follow Muninn tag characters" {
     assert note_tags("#café #ui/menu\n") == ["café", "ui/menu"]
 }
 
+test "tags made only of Unicode numeric characters are rejected like Muninn" {
+    // Muninn rejects a tag when every character is numeric: Nd, Nl, or No.
+    assert note_tags("#²\n") == []
+    assert note_tags("#½\n") == []
+    assert note_tags("#Ⅻ\n") == []
+    assert note_tags("---\ntags: ²\n---\n") == []
+    assert note_tags("#²a #½x\n") == ["²a", "½x"]
+    assert note_tags("#café\n") == ["café"]
+}
+
 test "locked notes contribute no tags" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/t")?

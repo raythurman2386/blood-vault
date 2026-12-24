@@ -3,7 +3,8 @@
 //! A scalar is split on commas and whitespace; a list item is one tag; a leading `#` is
 //! stripped. Body tags need `#` at line start or after whitespace, outside fences and inline
 //! code. Tag characters are Unicode alphanumeric plus `_`, `-` and `/`, matching Muninn
-//! `is_tag_char`. All-digit tags are rejected.
+//! `is_tag_char`. A tag whose characters are all Unicode numeric is rejected,
+//! matching Muninn `char::is_numeric`.
 //! Unique by lowercase key; the first spelling is kept.
 
 namespace vault_core
@@ -32,17 +33,36 @@ pub fn is_tag_char_at(s: str, at: u64) -> (bool, u64) {
     (std.text.is_alphanumeric(d.c), d.len)
 }
 
+priv fn in_cp_range(cp: u32, lo: u32, hi: u32) -> bool {
+    cp >= lo && cp <= hi
+}
+
+/// Unicode `Nl` (letter number), matching Rust `char::is_numeric` with Nd and No.
+priv fn is_letter_number(cp: u32) -> bool {
+    in_cp_range(cp, 0x16EE, 0x16F0)
+        || in_cp_range(cp, 0x2160, 0x2182)
+        || in_cp_range(cp, 0x2185, 0x2188)
+        || cp == 0x3007
+        || in_cp_range(cp, 0x3021, 0x3029)
+        || in_cp_range(cp, 0x3038, 0x303A)
+        || in_cp_range(cp, 0xA6E6, 0xA6EF)
+        || in_cp_range(cp, 0x10140, 0x10174)
+        || cp == 0x10341
+        || cp == 0x1034A
+        || in_cp_range(cp, 0x103D1, 0x103D5)
+        || in_cp_range(cp, 0x12400, 0x1246F)
+        || in_cp_range(cp, 0x12475, 0x1247F)
+        || in_cp_range(cp, 0x12550, 0x12686)
+        || in_cp_range(cp, 0x16FF4, 0x16FF6)
+}
+
 priv fn is_digit_scalar(s: str, at: u64) -> (bool, u64) {
     if at >= s.len() { return (false, 0) }
     let b = s.byte(at)
     if b < 0x80 { return (b >= 48 && b <= 57, 1) }
     let d = std.text.decode_char(s, at)
-    let cp = d.c
-    let digit = (cp >= 0x30 && cp <= 0x39)
-        || (cp >= 0x0660 && cp <= 0x0669)
-        || (cp >= 0x06F0 && cp <= 0x06F9)
-        || (cp >= 0x0966 && cp <= 0x096F)
-    (digit, d.len)
+    let numeric = (std.text.is_alphanumeric(d.c) && !std.text.is_alphabetic(d.c)) || is_letter_number(d.c)
+    (numeric, d.len)
 }
 
 /// True when `tag` is a valid tag body.
