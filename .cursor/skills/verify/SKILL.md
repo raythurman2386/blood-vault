@@ -60,6 +60,8 @@ vault_copy="$(mktemp -d)/edge_cases"
 cp -a fixtures/edge_cases "$vault_copy"
 ```
 
+Take the before hash from step 6 now, before the CLI and MCP commands.
+
 ## 4. CLI on the temporary vault
 
 ```sh
@@ -112,7 +114,7 @@ python3 -m venv .venv-mcp
 
 ## 6. Read-only vault hash
 
-Hash the temporary copy before and after the CLI and MCP commands. Include each relative path, file bytes or symlink target, mode, mtime, and size. The two hashes must match.
+Take the before hash immediately after the temporary copy in step 3, then hash again after the CLI and MCP commands. Include each relative path, file bytes or symlink target, mode, mtime, and size. The two hashes must match.
 
 ```sh
 python3 - "$vault_copy" <<'PY'
