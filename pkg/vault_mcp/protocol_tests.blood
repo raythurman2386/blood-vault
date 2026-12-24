@@ -119,6 +119,16 @@ test "wrong tool argument types and ranges are tool errors" {
     }
 }
 
+test "unknown tool name is a JSON-RPC invalid params error" {
+    provide { std.sys.Host } {
+        let root = fixture_root()?
+        let handler = open_handler(root)?
+        let step = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"no_such_tool\",\"arguments\":{}}}")
+        assert step.0 is .Some(body) && body.contains("-32602") && body.contains("Unknown tool: no_such_tool")
+        assert step.0 is .Some(body) && !body.contains("isError")
+    }
+}
+
 test "older protocol version is accepted" {
     provide { std.sys.Host } {
         let root = fixture_root()?

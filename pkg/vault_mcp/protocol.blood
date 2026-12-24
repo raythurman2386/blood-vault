@@ -81,6 +81,7 @@ impl jsonrpc.Handler for McpHandler {
         if method == "tools/call" {
             let name = field_str(req.params_raw, "name") ?? ""
             if name.len() == 0 { fail jsonrpc.RpcError.invalid_params("missing tool name") }
+            if !known_tool(name) { fail jsonrpc.RpcError.invalid_params("Unknown tool: $name") }
             let result = call_tool(h, name, req.params_raw)
             write_raw(mut out, result)?
             return

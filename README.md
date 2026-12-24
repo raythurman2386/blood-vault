@@ -77,7 +77,8 @@ Tools are read-only: `vault_stats`, `list_notes`, `search_notes`, `read_note`,
 `find_orphans`, `list_tags`, `notes_by_tag`, `lint_vault`. `read_note` accepts `section` and
 returns frontmatter `aliases` as display metadata only. Wrong argument types, a `limit`
 outside 1..500, a negative `offset`, an unknown search `mode` or list-links `format`, and
-`arguments` that is not an object return a tool error with `isError` true. `limit` 0 is an
+`arguments` that is not an object return a tool error with `isError` true. An unknown tool
+name is a JSON-RPC `-32602` error, matching the MCP tools specification. `limit` 0 is an
 error. CLI `--limit` must be a positive integer or the command exits 2.
 
 Example client config:

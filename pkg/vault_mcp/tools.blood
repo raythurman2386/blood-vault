@@ -73,6 +73,13 @@ priv fn tool_desc(name: str, description: str, schema: str) -> str {
     "{\"name\":${jstr(name)},\"description\":${jstr(description)},\"inputSchema\":$schema,\"annotations\":{\"readOnlyHint\":true,\"destructiveHint\":false,\"idempotentHint\":true,\"openWorldHint\":false}}"
 }
 
+pub fn known_tool(name: str) -> bool {
+    name == "vault_stats" || name == "list_notes" || name == "search_notes" || name == "read_note"
+        || name == "get_frontmatter" || name == "resolve_link" || name == "get_outlinks"
+        || name == "get_backlinks" || name == "list_links" || name == "find_orphans"
+        || name == "list_tags" || name == "notes_by_tag" || name == "lint_vault"
+}
+
 pub fn call_tool(handler: McpHandler, name: str, params: [u8]) -> str {
     let index = handler.index
     if arguments_error(params) is .Some(msg) { return tool_error(msg) }
