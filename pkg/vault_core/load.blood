@@ -14,13 +14,12 @@ pub struct LoadedVault {
 /// Walk `root` once, read each note once, and build the index, list-links, lint and snapshot.
 pub fn load_vault(root: str) -> LoadedVault needs { std.sys.Fs } fails { std.sys.IoError } {
     let bundle = scan_bundle(root, true)?
-    let parsed = parse_scan_links(bundle.scan, bundle.raw)
-    let index = index_from_parsed(bundle.scan, parsed)
-    let links_text = list_links_text(list_links_from_parsed(bundle.scan, parsed))
-    let reports = lint_pair_from_parsed(root, bundle.scan, bundle.raw, parsed)
+    let links_text = list_links_text(list_links_from_scan(bundle.scan))
+    let reports = lint_pair_from_parsed(root, bundle.scan, bundle.locked_raw)
     let lint_json = lint_json_compact(reports.0)
     let lint_json_no_fragments = lint_json_compact(reports.1)
-    let stamps = snapshot_from_bundle(root, bundle.files, hashes_from_bundle(bundle))
+    let stamps = snapshot_from_bundle(root, bundle.files, bundle.hashes)
+    let index = index_from_scan(move bundle.scan)
     LoadedVault {
         index,
         links_text,
