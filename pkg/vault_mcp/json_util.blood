@@ -81,14 +81,34 @@ pub fn bool_field_error(raw: [u8], key: str) -> Option<str> {
     .None
 }
 
-/// Read an integer field. Absent uses `fallback`. Wrong type, negative, or out of range fails.
+priv fn whole_number(cur: std.json.Cursor, max: u64) -> (u64, Option<str>) {
+    let as_uint: Option<u64> = try { .Some(cur.as_u64()?) } catch { std.json.Bad { .. } => .None }
+    if as_uint is .Some(n) { return (n, .None) }
+    let as_int: Option<i64> = try { .Some(cur.as_i64()?) } catch { std.json.Bad { .. } => .None }
+    if as_int is .Some(signed) {
+        if signed < 0 { return (0, .Some("negative")) }
+        return (signed.to_u64(), .None)
+    }
+    let value = try { cur.as_f64()? } catch { std.json.Bad { .. } => return (0, .Some("integer")) }
+    if value < 0.0 { return (0, .Some("negative")) }
+    if value > max.to_f64() { return (0, .Some("range")) }
+    let n = value.to_u64()
+    if n.to_f64() != value { return (0, .Some("integer")) }
+    (n, .None)
+}
+
+/// Read an integer field. Absent uses `fallback`. Whole-number floats are accepted.
+/// Wrong type, a fraction, a negative value, or a value outside `min..max` fails.
 pub fn int_field(raw: [u8], key: str, fallback: u64, min: u64, max: u64) -> (u64, Option<str>) {
     if present_field(raw, key) is .Some(cur) {
         let kind = try { cur.kind()? } catch { std.json.Bad { .. } => return (fallback, .Some("$key must be an integer")) }
         if !(kind is .Number) { return (fallback, .Some("$key must be an integer")) }
-        let parsed = try { cur.as_i64()? } catch { std.json.Bad { .. } => return (fallback, .Some("$key must be an integer")) }
-        if parsed < 0 { return (fallback, .Some("$key must be an integer from $min to $max")) }
-        let n = parsed.to_u64()
+        let parsed = whole_number(cur, max)
+        if parsed.1 is .Some(why) {
+            if why == "integer" { return (fallback, .Some("$key must be an integer")) }
+            return (fallback, .Some("$key must be an integer from $min to $max"))
+        }
+        let n = parsed.0
         if n < min || n > max { return (fallback, .Some("$key must be an integer from $min to $max")) }
         return (n, .None)
     }

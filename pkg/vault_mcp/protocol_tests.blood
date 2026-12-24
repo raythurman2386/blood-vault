@@ -119,6 +119,24 @@ test "wrong tool argument types and ranges are tool errors" {
     }
 }
 
+test "whole-number float limits are accepted and fractions are rejected" {
+    provide { std.sys.Host } {
+        let root = fixture_root()?
+        let handler = open_handler(root)?
+        let whole = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"search_notes\",\"arguments\":{\"query\":\"orchard\",\"limit\":2.0}}}")
+        let plain = handle_payload(whole.1, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"search_notes\",\"arguments\":{\"query\":\"orchard\",\"limit\":2}}}")
+        assert whole.0 is .Some(left) && plain.0 is .Some(right) && left == right
+        let frac = handle_payload(plain.1, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"list_notes\",\"arguments\":{\"limit\":2.5}}}")
+        assert frac.0 is .Some(body) && body.contains("limit must be an integer")
+        let offset = handle_payload(frac.1, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"list_notes\",\"arguments\":{\"offset\":1.0,\"limit\":1}}}")
+        assert offset.0 is .Some(body) && !body.contains("isError\":true")
+        let wide = handle_payload(offset.1, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"list_notes\",\"arguments\":{\"offset\":9223372036854775808}}}")
+        assert wide.0 is .Some(body) && !body.contains("isError\":true")
+        let huge = handle_payload(wide.1, "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"list_notes\",\"arguments\":{\"offset\":1e30}}}")
+        assert huge.0 is .Some(body) && body.contains("offset must be an integer from 0 to 18446744073709551615")
+    }
+}
+
 test "search mode body matches text and main" {
     provide { std.sys.Host } {
         let root = fixture_root()?
