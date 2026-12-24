@@ -58,6 +58,28 @@ test "locked notes contribute no outlinks but still receive backlinks" {
     }
 }
 
+test "existing attachment stays missing in list-links and resolve, matching Muninn" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/att/Projects")?
+        std.sys.write_text("/att/Projects/Note.md", "see [[manual.pdf]]\n")?
+        std.sys.write_text("/att/Projects/manual.pdf", "pdf")?
+        let idx = open_index("/att")?
+        let note = find_note(idx, "Projects/Note.md")
+        assert note is .Some(_)
+        if note is .Some(id) {
+            assert idx.outs[id].len() == 1
+            assert idx.outs[id][0].status is .Attachment
+            assert idx.outs[id][0].resolved is .Some(rel) && rel == "Projects/manual.pdf"
+        }
+        assert resolve_target(idx.notes, "manual.pdf") is .None
+        let lines = list_links("/att")?
+        assert lines.len() == 1
+        assert lines[0] == "Projects/Note.md -> missing:manual.pdf"
+        let lint = lint_vault("/att", true)?
+        assert lint.broken_links.len() == 0
+    }
+}
+
 test "attachments resolve and missing attachments stay missing" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/att/assets")?

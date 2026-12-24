@@ -44,7 +44,10 @@ vault lint fixtures/edge_cases
 ```
 
 `vault links` matches `muninn --list-links` except that a locked note contributes no outgoing
-lines. muninn-vault-lint's public API only lints a vault path, so it cannot reuse a scan that
+lines. Muninn `--list-links` and `Vault::resolve` resolve note targets only, so an existing
+attachment such as `[[manual.pdf]]` is printed as `missing:manual.pdf`. `get_outlinks` still
+classifies that same target as an attachment, and lint does not count an attachment that
+exists on disk as broken. muninn-vault-lint's public API only lints a vault path, so it cannot reuse a scan that
 blood-vault already read. `vault lint` applies the same Muninn lint rules to that scan, then
 drops findings whose referrer is a locked note and leaves links inside locked-note bodies out
 of the `links` total. CI checks that those findings match muninn-vault-lint after the same
