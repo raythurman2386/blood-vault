@@ -101,7 +101,7 @@ test "wrong tool argument types and ranges are tool errors" {
         let root = fixture_root()?
         let handler = open_handler(root)?
         let bad_mode = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"search_notes\",\"arguments\":{\"query\":\"orchard\",\"mode\":\"fuzzy\"}}}")
-        assert bad_mode.0 is .Some(body) && body.contains("isError\":true") && body.contains("mode must be text or title")
+        assert bad_mode.0 is .Some(body) && body.contains("isError\":true") && body.contains("mode must be text, body, or title")
         let bad_limit = handle_payload(bad_mode.1, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"search_notes\",\"arguments\":{\"query\":\"orchard\",\"limit\":\"3\"}}}")
         assert bad_limit.0 is .Some(body) && body.contains("limit must be an integer")
         let zero = handle_payload(bad_limit.1, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"list_notes\",\"arguments\":{\"limit\":0}}}")
@@ -116,6 +116,18 @@ test "wrong tool argument types and ranges are tool errors" {
         assert arr.0 is .Some(body) && body.contains("arguments must be an object")
         let ok = handle_payload(arr.1, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"search_notes\",\"arguments\":{\"query\":\"orchard\",\"limit\":2}}}")
         assert ok.0 is .Some(body) && body.contains("Search Body.md") && !body.contains("isError\":true")
+    }
+}
+
+test "search mode body matches text and main" {
+    provide { std.sys.Host } {
+        let root = fixture_root()?
+        let handler = open_handler(root)?
+        let text = handle_payload(handler, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"search_notes\",\"arguments\":{\"query\":\"orchard\",\"mode\":\"text\"}}}")
+        let body = handle_payload(text.1, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"search_notes\",\"arguments\":{\"query\":\"orchard\",\"mode\":\"body\"}}}")
+        assert text.0 is .Some(left) && body.0 is .Some(right) && left == right
+        assert body.0 is .Some(right) && right.contains("Search Body.md") && right.contains("Search Title.md")
+        assert body.0 is .Some(right) && !right.contains("isError\":true")
     }
 }
 

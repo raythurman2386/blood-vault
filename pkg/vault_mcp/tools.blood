@@ -166,7 +166,8 @@ priv fn search_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
     let query = field_str(args, "query") ?? ""
     if query.len() == 0 { return tool_error("query is required") }
     let mode = field_str(args, "mode") ?? "text"
-    if mode != "text" && mode != "title" { return tool_error("mode must be text or title") }
+    if mode == "body" { mode = "text" }
+    if mode != "text" && mode != "title" { return tool_error("mode must be text, body, or title") }
     let folder = field_str(args, "folder") ?? ""
     let tag = field_str(args, "tag") ?? ""
     let want = if tag.starts_with("#") { std.text.lower(tag[1..tag.len()]) } else { std.text.lower(tag) }
