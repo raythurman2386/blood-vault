@@ -24,9 +24,22 @@ priv fn resolve_note(index: vault_core.VaultIndex, note: str) -> Option<u64> {
     vault_core.find_note(index, note)
 }
 
-priv fn page_limit(raw: [u8]) -> u64 {
-    let n = field_u64(raw, "limit", 50)
-    if n == 0 { 50 } else if n > 500 { 500 } else { n }
+priv fn page_limit(raw: [u8]) -> (u64, Option<str>) {
+    int_field(raw, "limit", 50, 1, 500)
+}
+
+priv fn page_offset(raw: [u8]) -> (u64, Option<str>) {
+    int_field(raw, "offset", 0, 0, 18446744073709551615)
+}
+
+priv fn typed_error(args: [u8], keys: Vec<str>, bools: Vec<str>) -> Option<str> {
+    for key in keys {
+        if string_field_error(args, key) is .Some(msg) { return .Some(msg) }
+    }
+    for key in bools {
+        if bool_field_error(args, key) is .Some(msg) { return .Some(msg) }
+    }
+    .None
 }
 
 pub fn catalog_json() -> str {
@@ -60,8 +73,16 @@ priv fn tool_desc(name: str, description: str, schema: str) -> str {
     "{\"name\":${jstr(name)},\"description\":${jstr(description)},\"inputSchema\":$schema,\"annotations\":{\"readOnlyHint\":true,\"destructiveHint\":false,\"idempotentHint\":true,\"openWorldHint\":false}}"
 }
 
+pub fn known_tool(name: str) -> bool {
+    name == "vault_stats" || name == "list_notes" || name == "search_notes" || name == "read_note"
+        || name == "get_frontmatter" || name == "resolve_link" || name == "get_outlinks"
+        || name == "get_backlinks" || name == "list_links" || name == "find_orphans"
+        || name == "list_tags" || name == "notes_by_tag" || name == "lint_vault"
+}
+
 pub fn call_tool(handler: McpHandler, name: str, params: [u8]) -> str {
     let index = handler.index
+    if arguments_error(params) is .Some(msg) { return tool_error(msg) }
     let args = args_of(params)
     if name == "vault_stats" { return stats_tool(index) }
     if name == "list_notes" { return list_notes_tool(index, args) }
@@ -86,11 +107,16 @@ priv fn stats_tool(index: vault_core.VaultIndex) -> str {
 }
 
 priv fn list_notes_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    if typed_error(args, ["folder", "tag"], []) is .Some(msg) { return tool_error(msg) }
     let folder = field_str(args, "folder") ?? ""
     let tag = field_str(args, "tag") ?? ""
     let want = if tag.starts_with("#") { std.text.lower(tag[1..tag.len()]) } else { std.text.lower(tag) }
-    let limit = page_limit(args)
-    let offset = field_u64(args, "offset", 0)
+    let limit_pair = page_limit(args)
+    if limit_pair.1 is .Some(msg) { return tool_error(msg) }
+    let limit = limit_pair.0
+    let offset_pair = page_offset(args)
+    if offset_pair.1 is .Some(msg) { return tool_error(msg) }
+    let offset = offset_pair.0
     let items: Vec<str> = []
     let i: u64 = 0
     while i < index.notes.len() {
@@ -136,13 +162,18 @@ priv fn page_array(key: str, items: Vec<str>, offset: u64, limit: u64) -> str {
 }
 
 priv fn search_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    if typed_error(args, ["query", "mode", "folder", "tag"], []) is .Some(msg) { return tool_error(msg) }
     let query = field_str(args, "query") ?? ""
     if query.len() == 0 { return tool_error("query is required") }
     let mode = field_str(args, "mode") ?? "text"
+    if mode == "body" { mode = "text" }
+    if mode != "text" && mode != "title" { return tool_error("mode must be text, body, or title") }
     let folder = field_str(args, "folder") ?? ""
     let tag = field_str(args, "tag") ?? ""
     let want = if tag.starts_with("#") { std.text.lower(tag[1..tag.len()]) } else { std.text.lower(tag) }
-    let limit = page_limit(args)
+    let limit_pair = page_limit(args)
+    if limit_pair.1 is .Some(msg) { return tool_error(msg) }
+    let limit = limit_pair.0
     let hits = vault_core.search_notes(index, query)
     let items: Vec<str> = []
     for hit in hits {
@@ -205,6 +236,7 @@ priv fn section_text(source: str, section: str) -> Option<str> {
 }
 
 priv fn read_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    if typed_error(args, ["note", "section"], ["include_content"]) is .Some(msg) { return tool_error(msg) }
     let note = field_str(args, "note") ?? ""
     if unsafe_note_arg(note) { return tool_error("note path is not inside the vault") }
     if resolve_note(index, note) is .Some(id) {
@@ -264,6 +296,7 @@ priv fn read_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
 }
 
 priv fn front_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    if typed_error(args, ["note"], []) is .Some(msg) { return tool_error(msg) }
     let note = field_str(args, "note") ?? ""
     if unsafe_note_arg(note) { return tool_error("note path is not inside the vault") }
     if resolve_note(index, note) is .Some(id) {
@@ -302,6 +335,7 @@ priv fn front_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
 }
 
 priv fn resolve_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    if typed_error(args, ["target", "from"], []) is .Some(msg) { return tool_error(msg) }
     let target = field_str(args, "target") ?? ""
     let norm = vault_core.normalise_target(target)
     let structured = "{\"target\":${jstr(target)},\"normalized\":${jstr(norm)}"
@@ -314,6 +348,7 @@ priv fn resolve_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
 }
 
 priv fn outlinks_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    if typed_error(args, ["note"], ["include_embeds"]) is .Some(msg) { return tool_error(msg) }
     let note = field_str(args, "note") ?? ""
     if unsafe_note_arg(note) { return tool_error("note path is not inside the vault") }
     let include_embeds = field_bool(args, "include_embeds", true)
@@ -334,6 +369,7 @@ priv fn outlinks_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
 }
 
 priv fn backlinks_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    if typed_error(args, ["note"], []) is .Some(msg) { return tool_error(msg) }
     let note = field_str(args, "note") ?? ""
     if unsafe_note_arg(note) { return tool_error("note path is not inside the vault") }
     if resolve_note(index, note) is .Some(id) {
@@ -349,7 +385,9 @@ priv fn backlinks_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
 
 priv fn links_tool(handler: McpHandler, args: [u8]) -> str {
     let index = handler.index
+    if typed_error(args, ["format"], []) is .Some(msg) { return tool_error(msg) }
     let format = field_str(args, "format") ?? "muninn"
+    if format != "muninn" && format != "json" { return tool_error("format must be muninn or json") }
     if format == "json" {
         let items: Vec<str> = []
         let i: u64 = 0
@@ -370,18 +408,26 @@ priv fn links_tool(handler: McpHandler, args: [u8]) -> str {
 }
 
 priv fn orphans_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    if typed_error(args, ["kind"], []) is .Some(msg) { return tool_error(msg) }
     let kind = field_str(args, "kind") ?? "isolated"
     if !vault_core.valid_orphan_kind(kind) { return tool_error("unknown orphans kind") }
+    let limit_pair = page_limit(args)
+    if limit_pair.1 is .Some(msg) { return tool_error(msg) }
+    let offset_pair = page_offset(args)
+    if offset_pair.1 is .Some(msg) { return tool_error(msg) }
     let notes = vault_core.find_orphans(index, kind)
     let quoted: Vec<str> = []
     for rel in notes { quoted.push(jstr(rel)) }
-    let structured = page_array("notes", quoted, field_u64(args, "offset", 0), page_limit(args))
+    let structured = page_array("notes", quoted, offset_pair.0, limit_pair.0)
     tool_ok(structured, structured)
 }
 
 priv fn tags_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    if typed_error(args, ["prefix"], []) is .Some(msg) { return tool_error(msg) }
     let prefix = std.text.lower(field_str(args, "prefix") ?? "")
-    let limit = page_limit(args)
+    let limit_pair = page_limit(args)
+    if limit_pair.1 is .Some(msg) { return tool_error(msg) }
+    let limit = limit_pair.0
     let items: Vec<str> = []
     for tag in vault_core.list_tags(index) {
         if prefix.len() > 0 && !std.text.lower(tag.tag).starts_with(prefix) { continue }
@@ -393,6 +439,7 @@ priv fn tags_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
 }
 
 priv fn tagged_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
+    if typed_error(args, ["tag"], ["nested"]) is .Some(msg) { return tool_error(msg) }
     let tag = field_str(args, "tag") ?? ""
     if tag.len() == 0 { return tool_error("tag is required") }
     let nested = field_bool(args, "nested", false)
@@ -404,6 +451,7 @@ priv fn tagged_tool(index: vault_core.VaultIndex, args: [u8]) -> str {
 }
 
 priv fn lint_tool(handler: McpHandler, args: [u8]) -> str {
+    if typed_error(args, [], ["check_fragments"]) is .Some(msg) { return tool_error(msg) }
     let fragments = field_bool(args, "check_fragments", true)
     let structured = if fragments { handler.lint_json.trim().clone() } else { handler.lint_json_no_fragments.trim().clone() }
     if structured.contains("\n") { return tool_error("lint report was not compact JSON") }

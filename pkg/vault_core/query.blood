@@ -141,11 +141,14 @@ pub fn vault_stats(index: VaultIndex) -> Stats {
 }
 
 /// Compute vault stats from an index.
+/// `broken_links` counts unique missing targets, case-insensitively, matching Muninn
+/// `Vault::broken_links`. Lint still lists each referrer and target, matching muninn-vault-lint.
 pub fn compute_vault_stats(index: VaultIndex) -> Stats {
     let links: u64 = 0
     let resolved: u64 = 0
     let broken: u64 = 0
     let locked: u64 = 0
+    let missing: Map<str, bool> = Map.new<str, bool>()
     let i: u64 = 0
     while i < index.notes.len() {
         if index.notes[i].locked { locked += 1 }
@@ -154,7 +157,11 @@ pub fn compute_vault_stats(index: VaultIndex) -> Stats {
             if link.status is .Resolved || link.status is .SelfLink || link.status is .Attachment {
                 resolved += 1
             } else {
-                broken += 1
+                let key = std.text.lower(link.raw_target)
+                if missing.lookup_str(key) is .None {
+                    missing.insert(key, true)
+                    broken += 1
+                }
             }
         }
         i += 1

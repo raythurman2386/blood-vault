@@ -3,7 +3,8 @@
 Pure-Blood, read-only toolkit for Muninn vaults: scan, link resolution, backlinks, tags,
 search, orphans, lint, a CLI, and a stdio MCP server for coding agents.
 
-The compiler pin is Blood `0.0.22`. The toolkit never writes inside a vault, including caches.
+The compiler pin is Blood `0.0.22`. The toolkit never writes inside a vault, including caches. A vault path may be a symlink to a
+directory; the root is resolved once. Symlinks inside the vault are still skipped.
 
 ## Dependencies
 
@@ -44,10 +45,16 @@ vault lint fixtures/edge_cases
 ```
 
 `vault links` matches `muninn --list-links` except that a locked note contributes no outgoing
-lines. muninn-vault-lint's public API only lints a vault path, so it cannot reuse a scan that
+lines. Muninn `--list-links` and `Vault::resolve` resolve note targets only, so an existing
+attachment such as `[[manual.pdf]]` is printed as `missing:manual.pdf`. `get_outlinks` still
+classifies that same target as an attachment, and lint does not count an attachment that
+exists on disk as broken. muninn-vault-lint's public API only lints a vault path, so it cannot reuse a scan that
 blood-vault already read. `vault lint` applies the same Muninn lint rules to that scan, then
 drops findings whose referrer is a locked note and leaves links inside locked-note bodies out
-of the `links` total. CI checks that those findings match muninn-vault-lint after the same
+of the `links` total. `vault stats` `broken` counts unique missing targets, case-insensitively,
+the same grouping Muninn shows in `broken_links`. `vault lint` keeps muninn-vault-lint rows:
+one finding per referrer and target, so a repeated target in one note is one lint row and a
+target missing from two notes is two lint rows. CI checks that those findings match muninn-vault-lint after the same
 locked-note filter. Exit codes: 0 clean,
 1 lint problems, 2 usage or read error. An unknown `vault orphans --kind` is a usage error.
 
@@ -61,12 +68,18 @@ The server speaks newline-delimited JSON-RPC on stdio for protocol versions `202
 `2025-11-25`. A reload after a vault change walks the vault once and reads each note once,
 then builds the index, list-links and lint from that scan. `vault_stats` and `list_notes`
 answer from the in-memory index. Every response is exactly one line of JSON. A stdin line over 1 MiB, or a line
-that is not UTF-8, gets exactly one parse error (`-32700`, id `null`). The rest of an oversize
+that is not UTF-8, gets exactly one parse error (`-32700`, id `null`). A truly empty line
+between messages is ignored. A non-empty line that is only whitespace is invalid JSON, so it
+gets the same single parse error and the next request is still served. The rest of an oversize
 line is discarded through the next newline, and the server keeps serving.
 Tools are read-only: `vault_stats`, `list_notes`, `search_notes`, `read_note`,
 `get_frontmatter`, `resolve_link`, `get_outlinks`, `get_backlinks`, `list_links`,
 `find_orphans`, `list_tags`, `notes_by_tag`, `lint_vault`. `read_note` accepts `section` and
-returns frontmatter `aliases` as display metadata only.
+returns frontmatter `aliases` as display metadata only. Wrong argument types, a `limit`
+outside 1..500, a negative `offset`, an unknown search `mode` or list-links `format`, and
+`arguments` that is not an object return a tool error with `isError` true. An unknown tool
+name is a JSON-RPC `-32602` error, matching the MCP tools specification. `limit` 0 is an
+error. CLI `--limit` must be a positive integer or the command exits 2.
 
 Example client config:
 

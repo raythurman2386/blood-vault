@@ -126,6 +126,28 @@ test "fixture scan lists notes, skipped count, locks, and deterministic order" {
     }
 }
 
+test "symlinked vault root is accepted and inner symlinks stay skipped" {
+    provide { std.sys.Host } {
+        if windows_host() { return }
+        let tmp = std.r#test.TempDir.with_prefix("vault-root-link")?
+        defer { let _ = tmp.close_quiet() }
+        let vault = tmp.join("vault")?
+        std.sys.Fs.make_dir_all(vault)?
+        std.sys.write_text(std.path.join(vault, "Home.md"), "# Home\n")?
+        std.sys.write_text(std.path.join(vault, "Other.md"), "# Other\n")?
+        std.sys.Fs.symlink("Other.md", std.path.join(vault, "Alias.md"))?
+        let link = tmp.join("vault-link")?
+        std.sys.Fs.symlink(vault, link)?
+        let scan = scan_vault(link)?
+        assert scan.notes.len() == 2
+        assert scan.notes[0].rel == "Home.md" || scan.notes[1].rel == "Home.md"
+        let idx = open_index(link)?
+        assert idx.notes.len() == 2
+        let direct = open_index(vault)?
+        assert direct.notes.len() == 2
+    }
+}
+
 test "TempDir scan skips a real symlink" {
     provide { std.sys.Host } {
     let tmp = std.r#test.TempDir.with_prefix("vault-scan")?

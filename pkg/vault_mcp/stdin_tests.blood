@@ -44,6 +44,16 @@ test "oversize line without a newline at eof is one parse error" {
     assert second is .Eof
 }
 
+test "whitespace-only stdin is a parse error and an empty line is ignored" {
+    assert stdin_line_blank("")
+    assert !stdin_line_whitespace_only("")
+    assert stdin_line_whitespace_only("   ")
+    assert stdin_line_whitespace_only("\t")
+    assert stdin_line_whitespace_only("\r")
+    assert !stdin_line_blank("   ")
+    assert !stdin_line_whitespace_only("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}")
+}
+
 test "invalid utf-8 stays one line" {
     let framer = stdin_framer()
     let bad: Vec<u8> = [255, 254, 10]
