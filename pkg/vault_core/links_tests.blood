@@ -13,6 +13,17 @@ test "normalise_target mirrors Muninn rules" {
     assert normalise_target("\\dir\\note.MD") == "dir/note"
     assert normalise_target("folder/") == "folder"
     assert normalise_target("  plain  ") == "plain"
+    assert normalise_target("") == ""
+    assert normalise_target(".") == "."
+    assert normalise_target("./") == ""
+    assert normalise_target("/") == ""
+    assert normalise_target("//a") == "a"
+    assert normalise_target("././a") == "a"
+    assert normalise_target("/./a") == "a"
+    assert normalise_target("/././a") == "a"
+    assert normalise_target("a/./b") == "a/./b"
+    assert normalise_target("/./Sub/Note.MD#Head") == "Sub/Note"
+    assert normalise_target("\\.\\a.md") == "a"
 }
 
 test "resolve prefers path, suffix, then smallest duplicate title" {
@@ -157,5 +168,32 @@ test "self links resolve and are omitted from Note.links" {
         assert idx.outs[0].len() == 1
         assert idx.outs[0][0].status is .SelfLink
         assert idx.links[0].len() == 0
+    }
+}
+
+test "leading /./ link resolves identically in vault_core and muninn-vault-lint" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/dotslash")?
+        std.sys.write_text("/dotslash/Home.md", "see [[/./a]] and [[/././a]] and [[././a]]\n")?
+        std.sys.write_text("/dotslash/a.md", "# A\n")?
+        let idx = open_index("/dotslash")?
+        let home = find_note(idx, "Home.md")
+        assert home is .Some(_)
+        if home is .Some(h) {
+            assert idx.outs[h].len() == 3
+            for out in idx.outs[h] {
+                assert out.status is .Resolved
+                assert out.resolved is .Some(rel) && rel == "a.md"
+            }
+        }
+        let ours = list_links("/dotslash")?
+        let theirs = muninn_vault_lint.list_links("/dotslash")?
+        assert ours.len() == 1
+        assert ours[0] == "Home.md -> a.md"
+        assert list_links_text(ours) == list_links_text(theirs)
+        let our_lint = lint_vault("/dotslash", true)?
+        let their_lint = muninn_vault_lint.lint_vault("/dotslash", muninn_vault_lint.Options {})?
+        assert our_lint.broken_links.len() == 0
+        assert their_lint.broken_links.len() == 0
     }
 }
