@@ -2,8 +2,8 @@
 /// and a lint adapter. Reads only through `std.sys.Fs`; never writes a vault.
 ///
 /// `wikilink` and `frontmatter` are Git tag dependencies. `muninn-vault-lint` is a workspace
-/// member checked out at tag v0.1.1: Blood refuses to fetch a package whose published name
-/// contains a hyphen, so the tagged tree is pinned as a submodule instead of a `.Git` dep.
+/// member checked out at commit 15526a62 (after tag v0.1.1): Blood refuses to fetch a package whose published name
+/// contains a hyphen, so that tree is pinned as a submodule instead of a `.Git` dep.
 Package {
     name: "vault_core"
     version: "0.1.0"

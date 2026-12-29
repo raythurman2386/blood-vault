@@ -8,7 +8,8 @@ Blood `0.0.26`.
 - `pkg/vault_mcp` — `vault-mcp` stdio MCP server. Entry `vault_mcp.main`.
 - Runtime dependencies: `wikilink` v0.1.0 and `frontmatter` v0.1.0 by Git tag.
   `muninn-vault-lint` v0.1.1 is a workspace member at `third_party/muninn-vault-lint`
-  (git submodule pinned to that tag). Do not vendor copies of these packages.
+  (git submodule pinned to commit `15526a62`, the 0.0.26 fix after tag v0.1.1;
+  no newer tag exists). Do not vendor copies of these packages.
 - The toolkit is strictly read-only. Never write inside a vault, including caches.
 - Locked notes (`MUNINN-NOTE-LOCK v<digits>`) expose title and path only.
 - Muninn rules only: no frontmatter aliases, no Markdown-link internal links, no `.obsidian`
