@@ -6,6 +6,8 @@ Package {
     entry: "vault_mcp.main"
     deps: [
         Dep { name: "vault_core" }
+        Dep { name: "wikilink", source: .Git { url: "https://github.com/raythurman2386/blood-wikilink.git", tag: "v0.1.0" } }
+        Dep { name: "frontmatter", source: .Git { url: "https://github.com/raythurman2386/blood-frontmatter.git", tag: "v0.1.0" } }
         Dep { name: "jsonrpc", source: .Blood }
     ]
 }

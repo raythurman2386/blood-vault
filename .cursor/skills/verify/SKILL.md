@@ -1,34 +1,34 @@
 ---
 name: verify
-description: Prove a blood-vault change end to end with the pinned Blood 0.0.22 toolchain, fixture CLI and MCP smokes, and a read-only hash of a temporary vault copy.
+description: Prove a blood-vault change end to end with the pinned Blood 0.0.26 toolchain, fixture CLI and MCP smokes, and a read-only hash of a temporary vault copy.
 ---
 
 # Verify blood-vault
 
-Blood stays on `0.0.22`. Never build Blood from source or use `blood-dev`. Never write inside a vault.
+Blood stays on `0.0.26`. Never build Blood from source or use `blood-dev`. Never write inside a vault.
 
 ## 1. Install the pinned compiler
 
 ```sh
 tmp="$(mktemp -d)"
 cd "$tmp"
-base="https://github.com/anomalyco/blood/releases/download/v0.0.22"
-# Linux x86_64. On macOS arm64 use blood-0.0.22-macos-arm64.tar.gz.
-# On Windows x86_64 use blood-0.0.22-windows-x86_64.zip and put its bin/ directory on PATH.
-curl -fsSLO "${base}/blood-0.0.22-linux-x86_64.tar.gz"
+base="https://github.com/anomalyco/blood/releases/download/v0.0.26"
+# Linux x86_64. On macOS arm64 use blood-0.0.26-macos-arm64.tar.gz.
+# On Windows x86_64 use blood-0.0.26-windows-x86_64.zip and put its bin/ directory on PATH.
+curl -fsSLO "${base}/blood-0.0.26-linux-x86_64.tar.gz"
 curl -fsSLO "${base}/SHA256SUMS.txt"
 python3 - <<'PY'
 import hashlib, pathlib
-name = "blood-0.0.22-linux-x86_64.tar.gz"
+name = "blood-0.0.26-linux-x86_64.tar.gz"
 want = [line.split()[0] for line in pathlib.Path("SHA256SUMS.txt").read_text().splitlines() if line.endswith(name)][0]
 got = hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest()
 assert got == want, (got, want)
 print("sha256 ok", name)
 PY
 mkdir -p "$HOME/.blood-toolchain"
-tar -xzf blood-0.0.22-linux-x86_64.tar.gz -C "$HOME/.blood-toolchain"
+tar -xzf blood-0.0.26-linux-x86_64.tar.gz -C "$HOME/.blood-toolchain"
 export PATH="$HOME/.blood-toolchain:$PATH"
-blood --version   # must print 0.0.22
+blood --version   # must print 0.0.26
 ```
 
 Linux and macOS builds need Clang. Windows also needs `lld-link`.

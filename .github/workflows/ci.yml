@@ -48,26 +48,26 @@ jobs:
           command -v clang || true
           command -v lld-link || true
 
-      - name: Install pinned Blood 0.0.22
+      - name: Install pinned Blood 0.0.26
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
           cd "$tmp"
-          base="https://github.com/anomalyco/blood/releases/download/v0.0.22"
+          base="https://github.com/anomalyco/blood/releases/download/v0.0.26"
           curl -fsSLO "${base}/SHA256SUMS.txt"
           dest="$HOME/.blood-toolchain"
           mkdir -p "$dest"
           case "${{ runner.os }}" in
             Linux)
-              asset="blood-0.0.22-linux-x86_64.tar.gz"
+              asset="blood-0.0.26-linux-x86_64.tar.gz"
               curl -fsSLO "${base}/${asset}"
               ;;
             macOS)
-              asset="blood-0.0.22-macos-arm64.tar.gz"
+              asset="blood-0.0.26-macos-arm64.tar.gz"
               curl -fsSLO "${base}/${asset}"
               ;;
             Windows)
-              asset="blood-0.0.22-windows-x86_64.zip"
+              asset="blood-0.0.26-windows-x86_64.zip"
               curl -fsSLO "${base}/${asset}"
               ;;
             *)
@@ -105,7 +105,7 @@ jobs:
         run: blood check
 
       - name: Test
-        run: blood test .
+        run: blood test vault_core vault_cli vault_mcp
 
       - name: Lint parity
         run: blood test vault_core -k "lint parity"
