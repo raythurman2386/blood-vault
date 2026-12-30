@@ -98,7 +98,7 @@ impl jsonrpc.Handler for McpHandler {
 }
 
 /// Handle one JSON-RPC payload. Returns the response and the updated handler.
-pub fn handle_payload(move handler: McpHandler, payload: str) -> (Option<str>, McpHandler) {
+priv fn handle_payload(move handler: McpHandler, payload: str) -> (Option<str>, McpHandler) {
     let server = jsonrpc.Server.new<McpHandler>(move handler)
     let reply = server.handle_str(payload)
     (reply, server.into_handler())
