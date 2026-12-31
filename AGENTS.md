@@ -1,14 +1,14 @@
 # blood-vault
 
 This is a Blood workspace (`workspace.blood` lists member packages). The compiler pin is
-Blood `0.0.28`.
+Blood `0.0.29`.
 
 - `pkg/vault_core` — read-only vault index: scan, resolve, links, tags, search, orphans, lint adapter.
 - `pkg/vault_cli` — `vault` CLI. Entry `vault_cli.main`.
 - `pkg/vault_mcp` — `vault-mcp` stdio MCP server. Entry `vault_mcp.main`.
 - Runtime dependencies: `wikilink` v0.1.0 and `frontmatter` v0.1.0 by Git tag.
   `muninn-vault-lint` v0.1.1 is a workspace member at `third_party/muninn-vault-lint`
-  (git submodule pinned to commit `15526a62`, the 0.0.26 fix after tag v0.1.1;
+  (git submodule pinned to commit `60efca86`, the 0.0.26 fix after tag v0.1.1;
   no newer tag exists). Do not vendor copies of these packages.
 - The toolkit is strictly read-only. Never write inside a vault, including caches.
 - Locked notes (`MUNINN-NOTE-LOCK v<digits>`) expose title and path only.

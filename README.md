@@ -3,7 +3,7 @@
 Pure-Blood, read-only toolkit for Muninn vaults: scan, link resolution, backlinks, tags,
 search, orphans, lint, a CLI, and a stdio MCP server for coding agents.
 
-The compiler pin is Blood `0.0.28`. The toolkit never writes inside a vault, including caches. A vault path may be a symlink to a
+The compiler pin is Blood `0.0.29`. The toolkit never writes inside a vault, including caches. A vault path may be a symlink to a
 directory; the root is resolved once. Symlinks inside the vault are still skipped.
 
 ## Dependencies
@@ -15,7 +15,7 @@ This workspace depends on these packages and does not vendor copies of their sou
 - [`muninn-vault-lint` v0.1.1](https://github.com/raythurman2386/muninn-vault-lint) — lint and
   `list_links`. Blood cannot fetch a package whose published name contains a hyphen, so this
   package is pinned as the `third_party/muninn-vault-lint` submodule, at commit
-  [`15526a62`](https://github.com/raythurman2386/muninn-vault-lint/commit/15526a622ec240102cd9d2ed2d940c4bd0256d5d)
+  [`60efca86`](https://github.com/raythurman2386/muninn-vault-lint/commit/60efca86e0a7255ba12a8b7ffd3658a4a1bf596e)
   (the Blood 0.0.26 fix after tag v0.1.1; no newer tag exists).
 
 ## Build
@@ -116,7 +116,7 @@ readable does not refresh. A same-size edit with the mtime restored, including l
 unlocking that way, and an atomic replace, do refresh. A note that becomes unreadable is
 skipped and does not crash the server.
 
-On Windows, Blood `0.0.28` does not give refresh a stable stat signal for every rewrite:
+On Windows, Blood `0.0.29` does not give refresh a stable stat signal for every rewrite:
 CI has seen both an unchanged ctime and a changed ctime after an in-place edit. Refresh
 therefore hashes file content on Windows even when size, mtime, and file ID match. The
 Windows CI test overwrites a note in place, restores its mtime, and asserts that the
@@ -124,7 +124,7 @@ fingerprint and the refresh gate still notice the edit.
 
 ## CI platforms
 
-Blood `v0.0.28` publishes `linux-x86_64`, `linux-arm64`, `macos-arm64`, and `windows-x86_64`.
+Blood `v0.0.29` publishes `linux-x86_64`, `linux-arm64`, `macos-arm64`, and `windows-x86_64`.
 CI runs `ubuntu-latest`, `macos-latest` (Apple Silicon), and `windows-latest`. There is no
 macOS Intel or Windows ARM64 release asset, so those runners are not in the matrix.
 
