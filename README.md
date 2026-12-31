@@ -15,7 +15,7 @@ This workspace depends on these packages and does not vendor copies of their sou
 - [`muninn-vault-lint` v0.1.1](https://github.com/raythurman2386/muninn-vault-lint) — lint and
   `list_links`. Blood cannot fetch a package whose published name contains a hyphen, so this
   package is pinned as the `third_party/muninn-vault-lint` submodule, at commit
-  [`15526a62`](https://github.com/raythurman2386/muninn-vault-lint/commit/15526a622ec240102cd9d2ed2d940c4bd0256d5d)
+  [`60efca86`](https://github.com/raythurman2386/muninn-vault-lint/commit/60efca86e0a7255ba12a8b7ffd3658a4a1bf596e)
   (the Blood 0.0.26 fix after tag v0.1.1; no newer tag exists).
 
 ## Build
