@@ -1,7 +1,7 @@
 # blood-vault
 
 This is a Blood workspace (`workspace.blood` lists member packages). The compiler pin is
-Blood `0.0.29`.
+Blood `0.0.30`.
 
 - `pkg/vault_core` — read-only vault index: scan, resolve, links, tags, search, orphans, lint adapter.
 - `pkg/vault_cli` — `vault` CLI. Entry `vault_cli.main`.
